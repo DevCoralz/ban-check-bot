@@ -11,3 +11,4 @@ data/*.db
 data/*.db-*
 node_modules
 .secrets/
+incoming/

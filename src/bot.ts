@@ -1,5 +1,5 @@
 import "./env.js";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { Bot, InlineKeyboard, InputFile, webhookCallback, type Context } from "grammy";
 import { ConfigError, loadConfig, type Config } from "./config.js";
@@ -369,6 +369,45 @@ bot.on("message:text", async (ctx) => {
     return;
   }
   await handleNumbers(ctx, text);
+});
+
+/**
+ * Owner-only intake: a document the owner sends is saved untouched into
+ * `incoming/` so it can be inspected on disk. Files posted in channels cannot
+ * be fetched any other way, and nothing here is ever executed.
+ */
+bot.on("message:document", async (ctx) => {
+  const from = ctx.from;
+  if (from && isAdmin(ctx) && broadcastPending.has(from.id)) {
+    broadcastPending.delete(from.id);
+    await broadcastMessage(ctx);
+    return;
+  }
+  if (!(await guard(ctx))) return;
+
+  const doc = ctx.message.document;
+  const safeName = (doc.file_name ?? `document-${doc.file_unique_id}`).replace(/[^\w.\- ]+/g, "_");
+  try {
+    const file = await ctx.api.getFile(doc.file_id);
+    if (!file.file_path) throw new Error("Telegram returned no file path");
+    const response = await fetch(`https://api.telegram.org/file/bot${config.botToken}/${file.file_path}`);
+    if (!response.ok) throw new Error(`download failed: HTTP ${response.status}`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    mkdirSync("incoming", { recursive: true });
+    const target = `incoming/${Date.now()}-${safeName}`;
+    writeFileSync(target, bytes);
+    console.log(`📥 Saved document ${safeName} (${bytes.length} bytes) to ${target}`);
+    await ctx.reply(
+      quote(
+        `📥 ${t("Saved")} <b>${safeName}</b> (${bytes.length} ${t("bytes")})\n<code>${target}</code>`,
+      ),
+      { parse_mode: "HTML" },
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`✖ Could not save document ${safeName}:`, message);
+    await ctx.reply(quote(`✖ ${t("Could not save the file")}: ${message}`), { parse_mode: "HTML" });
+  }
 });
 
 bot.on("message", async (ctx) => {
