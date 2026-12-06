@@ -10,6 +10,9 @@
     "worker": "bash scripts/worker.sh start",
     "worker:stop": "bash scripts/worker.sh stop",
     "worker:status": "bash scripts/worker.sh status",
+    "dashboard": "bash scripts/dashboard.sh start",
+    "dashboard:stop": "bash scripts/dashboard.sh stop",
+    "dashboard:status": "bash scripts/dashboard.sh status",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

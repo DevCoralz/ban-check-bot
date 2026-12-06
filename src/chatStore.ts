@@ -71,7 +71,11 @@ interface GistConfig {
 // Read lazily: this module may be imported before dotenv has run.
 function gistConfig(): GistConfig | undefined {
   const id = process.env.CHATS_GIST_ID?.trim();
-  const token = (process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN)?.trim();
+  const token = (
+    process.env.GITHUB_TOKEN ??
+    process.env.GITHUB_ACCESS_TOKEN ??
+    process.env.GH_TOKEN
+  )?.trim();
   return id && token ? { id, token } : undefined;
 }
 
@@ -236,6 +240,32 @@ export function recordChat(chat: TrackedChat): void {
 export function allChatIds(): number[] {
   const rows = idsStmt.all() as Array<{ chat_id: number }>;
   return rows.map((row) => row.chat_id);
+}
+
+export interface ChatRow {
+  id: number;
+  type?: string;
+  title?: string;
+  username?: string;
+  last_seen: number;
+}
+
+/** Every tracked chat with its details, used by the status dashboard. */
+export function listChats(): ChatRow[] {
+  const rows = allStmt.all() as Array<{
+    chat_id: number;
+    type: string | null;
+    title: string | null;
+    username: string | null;
+    last_seen: number;
+  }>;
+  return rows.map((row) => ({
+    id: row.chat_id,
+    type: row.type ?? undefined,
+    title: row.title ?? undefined,
+    username: row.username ?? undefined,
+    last_seen: row.last_seen,
+  }));
 }
 
 export function chatCount(): number {
