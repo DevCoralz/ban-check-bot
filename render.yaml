@@ -19,3 +19,7 @@ services:
         value: "@theodore_labs,@theodore_labs_backup,@srankempire,@bosscybertech"
       - key: WEBHOOK_SECRET
         generateValue: true
+      - key: CHATS_GIST_ID
+        value: f98e363b27a3d0efd01cb0a7816deea6
+      - key: GITHUB_TOKEN
+        sync: false

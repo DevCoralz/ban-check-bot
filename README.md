@@ -143,9 +143,12 @@ every 5–10 minutes to keep it awake.
 
 ### Notes
 
-- The free instance disk is ephemeral, so `data/chats.db` is reset on every
-  deploy or restart. Users are re-added automatically when they next message
-  the bot, and the configured verification channels are re-seeded on boot.
+- The free instance disk is ephemeral, so `data/chats.db` alone would be reset
+  on every deploy or restart. Set `CHATS_GIST_ID` and `GITHUB_TOKEN` (a token
+  with the `gist` scope) to keep the broadcast list in a private GitHub Gist:
+  the bot restores it on boot and saves it a few seconds after each new chat.
+  Without those two variables it stays local-only, and users are re-added
+  anyway when they next message the bot.
 - Long polling cannot be used on hosts that sleep; use webhook mode there.
 - Only one mode can be active: while a webhook is registered, a local
   `npm start` will not receive updates until the webhook is deleted

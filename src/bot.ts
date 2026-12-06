@@ -1,6 +1,6 @@
+import "./env.js";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
-import { config as loadEnv } from "dotenv";
 import { Bot, InlineKeyboard, InputFile, webhookCallback, type Context } from "grammy";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { createChecker, runChecks, type BanStatus, type CheckResult } from "./checker.js";
@@ -8,10 +8,8 @@ import { parseNumbers } from "./lib/numbers.js";
 import { formatResultCard, formatSkipped, summarize } from "./lib/report.js";
 import { quote, tinyCaps as t } from "./lib/tinycaps.js";
 import { checkMembership, homeHtml, joinKeyboard, joinPromptHtml, verifiedHtml } from "./joinGate.js";
-import { allChatIds, chatCount, recordChat } from "./chatStore.js";
+import { allChatIds, chatCount, recordChat, remoteSnapshotEnabled, restoreFromRemote } from "./chatStore.js";
 
-// Project secrets are written to .env.local, so load it before .env.
-loadEnv({ path: [".env.local", ".env"] });
 
 let config: Config;
 try {
@@ -26,6 +24,12 @@ try {
 
 const checker = createChecker(config);
 const bot = new Bot(config.botToken);
+
+// Restore broadcast targets saved off-box, so a redeploy on a host with an
+// ephemeral disk does not forget the chats the bot already reached.
+if (remoteSnapshotEnabled()) {
+  await restoreFromRemote();
+}
 
 /** Images downloaded from the project's Telegram channel, one per status. */
 const STATUS_IMAGE: Record<BanStatus, string> = {
