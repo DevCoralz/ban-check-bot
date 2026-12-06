@@ -331,6 +331,40 @@ server.listen(PORT, "0.0.0.0", () => {
   log(`dashboard listening on http://0.0.0.0:${PORT}`);
 });
 
+// Mirror the status to the public site, so the page can be opened at its
+// .freebuff.site address without the private workspace preview gate.
+const PUBLIC_URL = process.env.PUBLIC_STATUS_URL?.trim();
+const PUBLIC_KEY = process.env.PUBLIC_STATUS_KEY?.trim();
+
+async function pushPublicStatus(): Promise<void> {
+  if (!PUBLIC_URL || !PUBLIC_KEY) return;
+  const payload = statusPayload();
+  try {
+    await fetch(`${PUBLIC_URL.replace(/\/+$/, "")}/api/heartbeat`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-heartbeat-key": PUBLIC_KEY },
+      body: JSON.stringify({
+        telegramOk: payload.telegram.ok,
+        username: payload.telegram.username,
+        mode: payload.mode,
+        botAlive: payload.botAlive,
+        workerAlive: payload.workerAlive,
+        botPid: payload.botPid,
+        workerPid: payload.workerPid,
+        chats: payload.chatCount,
+        uptimeSec: payload.dashboardUptimeSec,
+        snapshot: payload.snapshot,
+      }),
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch (error) {
+    log(`public status push failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+void pushPublicStatus();
+setInterval(() => void pushPublicStatus(), 10_000).unref();
+
 // Poll Telegram a couple of times a minute and keep the bot running.
 void refreshTelegram();
 setInterval(() => void refreshTelegram(), 30_000).unref();

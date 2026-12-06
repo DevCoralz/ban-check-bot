@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ban Check Bot — Live</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b1120; --panel:#111a2e; --line:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --ok:#22c55e; --bad:#ef4444; --accent:#38bdf8; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:28px 20px; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:radial-gradient(1200px 600px at 20% -10%, #123 0%, var(--bg) 55%); color:var(--text); min-height:100vh; }
+  .wrap { max-width:920px; margin:0 auto; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:22px; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; letter-spacing:.02em; }
+  .sub { color:var(--muted); font-size:13px; margin-top:5px; }
+  .pill { display:inline-flex; align-items:center; gap:9px; padding:9px 15px; border-radius:999px; background:var(--panel); border:1px solid var(--line); font-weight:600; font-size:14px; letter-spacing:.04em; }
+  .dot { width:10px; height:10px; border-radius:50%; background:#64748b; }
+  .dot.on { background:var(--ok); animation:pulse 2s infinite; }
+  .dot.off { background:var(--bad); }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(34,197,94,.5);} 70% { box-shadow:0 0 0 10px rgba(34,197,94,0);} 100% { box-shadow:0 0 0 0 rgba(34,197,94,0);} }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+  .card { background:linear-gradient(180deg,#131e35,#0f1728); border:1px solid var(--line); border-radius:14px; padding:15px 16px; }
+  .card .k { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.12em; margin-bottom:7px; }
+  .card .v { font-size:16px; font-weight:600; word-break:break-word; }
+  footer { margin-top:22px; color:var(--muted); font-size:12px; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  a { color:var(--accent); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Ban Check Bot — Live</h1>
+      <div class="sub" id="sub">Waiting for the bot's first heartbeat…</div>
+    </div>
+    <div class="pill"><span id="dot" class="dot"></span><span id="state">checking…</span></div>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="k">Telegram</div><div class="v" id="tg">—</div></div>
+    <div class="card"><div class="k">Mode</div><div class="v" id="mode">—</div></div>
+    <div class="card"><div class="k">Bot process</div><div class="v mono" id="botpid">—</div></div>
+    <div class="card"><div class="k">Supervisor</div><div class="v mono" id="workerpid">—</div></div>
+    <div class="card"><div class="k">Tracked chats</div><div class="v" id="chats">—</div></div>
+    <div class="card"><div class="k">Bot uptime</div><div class="v" id="uptime">—</div></div>
+  </div>
+
+  <footer>
+    <span id="updated">—</span>
+    <span>Chat snapshots: <span id="snapshot">—</span></span>
+  </footer>
+</div>
+<script>
+  function dur(sec) {
+    if (!Number.isFinite(sec)) return "—";
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + "h " : "") + (h || m ? m + "m " : "") + s + "s";
+  }
+  function ago(ms) {
+    if (!Number.isFinite(ms)) return "—";
+    var s = Math.round(ms / 1000);
+    if (s < 60) return s + "s ago";
+    if (s < 3600) return Math.round(s / 60) + "m ago";
+    if (s < 86400) return Math.round(s / 3600) + "h ago";
+    return Math.round(s / 86400) + "d ago";
+  }
+  async function tick() {
+    try {
+      var r = await fetch("/api/status", { cache: "no-store" });
+      var d = await r.json();
+      var live = Boolean(d.online);
+      document.getElementById("dot").className = "dot " + (live ? "on" : "off");
+      document.getElementById("state").textContent = live ? "ONLINE" : "OFFLINE";
+      document.getElementById("tg").textContent = d.telegramOk ? "@" + (d.username || "bot") : "not reachable";
+      document.getElementById("mode").textContent = d.mode || "—";
+      document.getElementById("botpid").textContent = d.botPid || "not running";
+      document.getElementById("workerpid").textContent = d.workerPid || "not running";
+      document.getElementById("chats").textContent = d.chats ?? "—";
+      document.getElementById("uptime").textContent = dur(d.uptimeSec);
+      document.getElementById("snapshot").textContent = d.snapshot ? "on" : "local only";
+      document.getElementById("updated").textContent = d.heartbeatAt
+        ? "last heartbeat " + ago(d.ageMs) + " · " + new Date(d.heartbeatAt).toLocaleTimeString()
+        : "no heartbeat received yet";
+      document.getElementById("sub").textContent = live
+        ? "Live status pushed from the bot's workspace"
+        : "The bot is not reporting — page refreshes automatically";
+    } catch (e) {
+      document.getElementById("dot").className = "dot off";
+      document.getElementById("state").textContent = "NO CONNECTION";
+    }
+  }
+  tick();
+  setInterval(tick, 5000);
+</script>
+</body>
+</html>
