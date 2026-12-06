@@ -121,3 +121,32 @@ whole flow before the real checker is wired up.
 The bot uses long polling, so it needs a process that stays alive. The Cloud workspace here is fine
 for testing, but it is not a permanent host — deploy to a VPS, Railway, Fly.io or a small container
 when you go live.
+
+## Free hosting (webhook mode)
+
+The bot can run as a webhook service instead of long polling, which is what
+makes a free always-on host possible. If `WEBHOOK_URL` (or Render's
+`RENDER_EXTERNAL_URL`) is set, the bot serves `POST /webhook` and `GET /health`
+on `PORT` and registers the webhook itself; otherwise it long-polls as before.
+
+### Render (free, no credit card)
+
+1. On [Render](https://render.com), choose **New → Blueprint** and pick this
+   repository. The included `render.yaml` creates a free Docker web service.
+2. Fill in `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` when asked.
+3. Deploy. The log shows `→ Webhook mode on port 8080`.
+
+Free instances spin down after 15 minutes without traffic. Telegram wakes the
+service when a message arrives (the first reply after a nap is slow), or point a
+free uptime pinger (cron-job.org, UptimeRobot) at `https://<service>.onrender.com/health`
+every 5–10 minutes to keep it awake.
+
+### Notes
+
+- The free instance disk is ephemeral, so `data/chats.db` is reset on every
+  deploy or restart. Users are re-added automatically when they next message
+  the bot, and the configured verification channels are re-seeded on boot.
+- Long polling cannot be used on hosts that sleep; use webhook mode there.
+- Only one mode can be active: while a webhook is registered, a local
+  `npm start` will not receive updates until the webhook is deleted
+  (`https://api.telegram.org/bot<TOKEN>/deleteWebhook`).

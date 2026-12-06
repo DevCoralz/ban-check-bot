@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
 import { config as loadEnv } from "dotenv";
-import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
+import { Bot, InlineKeyboard, InputFile, webhookCallback, type Context } from "grammy";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { createChecker, runChecks, type BanStatus, type CheckResult } from "./checker.js";
 import { parseNumbers } from "./lib/numbers.js";
@@ -398,53 +399,96 @@ console.log(
   `→ Join gate: ${config.channels.length ? config.channels.map((c) => c.chatId).join(", ") : "disabled"}`,
 );
 
-bot
-  .start({
-    onStart: async (me) => {
-      console.log(`✔ Running as @${me.username}`);
+/** Runs once on boot: seeds broadcast targets and tells the owner we are up. */
+async function onStart(me: { username?: string }): Promise<void> {
+  console.log(`✔ Running as @${me.username}`);
 
-      // Seed the chat database with the configured channels so /broadcast
-      // includes them even before the bot receives any message there.
-      for (const channel of config.channels) {
-        try {
-          const chat = await bot.api.getChat(channel.chatId);
-          channelChatIds.add(chat.id);
-          recordChat({
-            id: chat.id,
-            type: chat.type,
-            title: "title" in chat ? chat.title : undefined,
-            username: "username" in chat ? chat.username : undefined,
-          });
-        } catch (error) {
-          console.warn(
-            `Could not resolve channel ${channel.chatId}:`,
-            error instanceof Error ? error.message : error,
-          );
-        }
-      }
+  // Seed the chat database with the configured channels so /broadcast
+  // includes them even before the bot receives any message there.
+  for (const channel of config.channels) {
+    try {
+      const chat = await bot.api.getChat(channel.chatId);
+      channelChatIds.add(chat.id);
+      recordChat({
+        id: chat.id,
+        type: chat.type,
+        title: "title" in chat ? chat.title : undefined,
+        username: "username" in chat ? chat.username : undefined,
+      });
+    } catch (error) {
+      console.warn(
+        `Could not resolve channel ${channel.chatId}:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
 
-      if (config.ownerChatId === undefined) return;
-      try {
-        await bot.api.sendMessage(
-          config.ownerChatId,
-          `✅ ${t("Ban check bot is online")} (@${me.username}, ${checker.name} ${t("checker")}).`,
-        );
-        console.log(`✔ Startup message delivered to chat ${config.ownerChatId}`);
-      } catch (error) {
-        console.warn(
-          `⚠ Could not message chat ${config.ownerChatId}:`,
-          error instanceof Error ? error.message : error,
-        );
-      }
-    },
-  })
-  .catch((error) => {
-    console.error("✖ Bot stopped:", error instanceof Error ? error.message : error);
-    // Exit for real so the supervisor (scripts/worker.sh) restarts the bot.
-    // Setting exitCode alone is not enough: open handles keep the process alive
-    // with polling dead, which is what makes the bot go silent.
-    process.exit(1);
+  if (config.ownerChatId === undefined) return;
+  try {
+    await bot.api.sendMessage(
+      config.ownerChatId,
+      `✅ ${t("Ban check bot is online")} (@${me.username}, ${checker.name} ${t("checker")}).`,
+    );
+    console.log(`✔ Startup message delivered to chat ${config.ownerChatId}`);
+  } catch (error) {
+    console.warn(
+      `⚠ Could not message chat ${config.ownerChatId}:`,
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
+// Webhook mode (for a hosted deploy such as Render): set WEBHOOK_URL, or let
+// Render's RENDER_EXTERNAL_URL stand in. Without one, the bot long-polls.
+const publicUrl = (process.env.WEBHOOK_URL ?? process.env.RENDER_EXTERNAL_URL)?.trim();
+const webhookSecret = process.env.WEBHOOK_SECRET?.trim() || undefined;
+
+if (publicUrl) {
+  const port = Number(process.env.PORT ?? 8080);
+  const webhookPath = "/webhook";
+  const webhookUrl = `${publicUrl.replace(/\/$/, "")}${webhookPath}`;
+  const handleUpdate = webhookCallback(bot, "http", {
+    secretToken: webhookSecret,
+    onTimeout: "return",
   });
+
+  const server = createServer((req, res) => {
+    const path = (req.url ?? "/").split("?")[0];
+    if (path === webhookPath) {
+      handleUpdate(req, res).catch((error: unknown) => {
+        console.error("Webhook handler error:", error);
+        if (!res.headersSent) res.writeHead(500).end("error");
+      });
+      return;
+    }
+    if (path === "/" || path === "/health") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+    res.writeHead(404).end("not found");
+  });
+
+  await bot.init();
+  await onStart(bot.botInfo);
+  await bot.api.setWebhook(webhookUrl, {
+    secret_token: webhookSecret,
+    drop_pending_updates: false,
+  });
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`→ Webhook mode on port ${port}, Telegram calls ${webhookUrl}`);
+  });
+} else {
+  bot
+    .start({ onStart })
+    .catch((error) => {
+      console.error("✖ Bot stopped:", error instanceof Error ? error.message : error);
+      // Exit for real so the supervisor (scripts/worker.sh) restarts the bot.
+      // Setting exitCode alone is not enough: open handles keep the process alive
+      // with polling dead, which is what makes the bot go silent.
+      process.exit(1);
+    });
+}
 
 // Watchdog: if Telegram stops answering, restart the process instead of
 // sitting there silently while the bot appears online.

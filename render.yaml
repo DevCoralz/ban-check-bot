@@ -1,0 +1,21 @@
+# Render blueprint: deploy this repo on Render's free plan, no card needed.
+# Render injects RENDER_EXTERNAL_URL, so the bot switches to webhook mode by
+# itself and no public URL has to be configured.
+services:
+  - type: web
+    name: ban-check-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: CHECKER
+        value: wa
+      - key: REQUIRED_CHANNELS
+        value: "@theodore_labs,@theodore_labs_backup,@srankempire,@bosscybertech"
+      - key: WEBHOOK_SECRET
+        generateValue: true
