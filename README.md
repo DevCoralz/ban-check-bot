@@ -51,7 +51,7 @@ Then open a chat with your bot and send `/start`, followed by `? <number>`.
 | `CHECKER_URL` | — | Required when `CHECKER=http` |
 | `CHECKER_TOKEN` | — | Sent as `Authorization: Bearer …` to `CHECKER_URL` |
 | `ALLOWED_USER_IDS` | owner only | Telegram user IDs that skip the join gate (admins) |
-| `REQUIRED_CHANNELS` | the four project channels | Channels a user must join; `@name`, or `@name\|Label\|url` |
+| `REQUIRED_CHANNELS` | the five project channels | Channels a user must join; `@name`, or `@name\|Label\|url` |
 | `GATE_IMAGE` | `assets/gate.*` | Picture shown above the join prompt |
 | `CHECK_CONCURRENCY` | `2` | Parallel checks (max 5) |
 | `CHECK_DELAY_MS` | `1200` | Pause between checks, to stay polite to the target service |

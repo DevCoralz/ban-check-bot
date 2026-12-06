@@ -4,7 +4,7 @@
 // workspace preview and the bot stays online without a terminal.
 import "./env.js";
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { chatCount, listChats, remoteSnapshotEnabled } from "./chatStore.js";
 import { loadConfig } from "./config.js";
@@ -61,10 +61,31 @@ function tail(file: string, lines: number): string[] {
 // ---------------------------------------------------------------------------
 let startingWorker = false;
 
+// Any supervisor counts, even one whose pid file is momentarily missing during
+// a restart: starting a second one makes two pollers and Telegram answers 409.
+function anyWorkerRunning(): boolean {
+  try {
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      if (Number(entry) === process.pid) continue;
+      try {
+        const cmdline = readFileSync(`/proc/${entry}/cmdline`, "utf8");
+        if (cmdline.includes("scripts/worker.sh") && cmdline.includes("run")) return true;
+      } catch {
+        // process vanished or is not ours
+      }
+    }
+  } catch {
+    // /proc is unavailable; fall back to the pid files only
+  }
+  return false;
+}
+
 function ensureBotAlive(): void {
   if (startingWorker) return;
   const workerPid = readPid(".worker.pid");
   if (isAlive(workerPid)) return;
+  if (anyWorkerRunning()) return;
   // A bot started by hand (npm start) is fine too; do not add a second poller.
   if (isAlive(readPid(".bot.pid"))) return;
 

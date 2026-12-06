@@ -44,7 +44,10 @@ if [ "${1:-start}" = "run" ]; then
       kill -TERM "$child" 2>/dev/null
       wait "$child" 2>/dev/null
     fi
-    rm -f "$PID_FILE" "$BOT_PID_FILE"
+    # Only remove pid files this worker owns: a newer worker may already have
+    # written its own pids, and deleting them breaks stop/status for it.
+    [ "$(cat "$PID_FILE" 2>/dev/null)" = "$$" ] && rm -f "$PID_FILE"
+    [ -n "$child" ] && [ "$(cat "$BOT_PID_FILE" 2>/dev/null)" = "$child" ] && rm -f "$BOT_PID_FILE"
     exit 0
   }
   trap cleanup TERM INT
@@ -63,8 +66,8 @@ if [ "${1:-start}" = "run" ]; then
 
     wait "$child"
     code=$?
+    [ "$(cat "$BOT_PID_FILE" 2>/dev/null)" = "$child" ] && rm -f "$BOT_PID_FILE"
     child=""
-    rm -f "$BOT_PID_FILE"
     log "bot exited with status $code, restarting in ${RESTART_DELAY}s"
     sleep "$RESTART_DELAY"
   done

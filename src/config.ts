@@ -19,6 +19,7 @@ const DEFAULT_CHANNELS: ChannelConfig[] = [
     url: "https://t.me/theodore_labs_backup",
   },
   { chatId: "@srankempire", label: "Srank Empire", url: "https://t.me/srankempire" },
+  { chatId: "@kagextech", label: "KageX Tech", url: "https://t.me/kagextech" },
   { chatId: "@bosscybertech", label: "Boss Cyber Tech", url: "https://t.me/bosscybertech" },
 ];
 
