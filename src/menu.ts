@@ -8,6 +8,7 @@ import type { FreeFireProfile } from "./freeFire.js";
 import type { XvItem } from "./xvideos.js";
 import type { MediaMode } from "./downloader.js";
 import type { ImageRatio, ImageStyle } from "./creator.js";
+import type { DnsInfo, DomainInfo, HeaderScan, IpInfo, PhoneInfo } from "./devtools.js";
 import { RATIO_LABEL, STYLE_LABEL } from "./creator.js";
 import type { VoiceCharacter, VoiceGender, VoiceSettings, VoiceTone } from "./voice.js";
 import type { LikeSummary } from "./freeFireLikes.js";
@@ -40,7 +41,7 @@ export function menuKeyboard(): InlineKeyboard {
   button(keyboard, `🗣 ${t("Text to voice")}`, "menu:voice", "primary").row();
   button(keyboard, `🖼 ${t("Image gen")}`, "menu:img", "success");
   button(keyboard, `🎬 ${t("Video gen 20s")}`, "menu:vid", "danger").row();
-  button(keyboard, `🛠 ${t("More tools")}`, "menu:tools", "primary");
+  button(keyboard, `🛠 ${t("Dev tools")}`, "menu:dev", "primary");
   return keyboard;
 }
 
@@ -76,8 +77,8 @@ export function menuHtml(): string {
     `🎬 <b>${t("Video gen 20s")}</b>`,
     t("Describe a clip and get a 20 second video made of AI scenes."),
     "",
-    `🛠 <b>${t("More tools")}</b>`,
-    t("Song lyrics, a WhatsApp profile, a website picture and WhatsApp channel reactions."),
+    `🛠 <b>${t("Dev tools")}</b>`,
+    t("IP and phone OSINT, DNS records, domain data, a header check and a website picture."),
     "",
     `<i>${t("Choose a tool below.")}</i>`,
   ].join("\n");
@@ -716,7 +717,7 @@ export function videoHtml(view: CreatorView): string {
     `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
     "",
     `<b>${t("How it is made")}</b>`,
-    t("The bot makes 5 AI scenes and joins them into 20 seconds of video."),
+    t("The bot makes 4 AI clips with the OmegaTech service and joins them into about 20 seconds."),
     "",
     `<i>${t("It takes about a minute. The clip has no sound.")}</i>`,
   ].join("\n");
@@ -860,110 +861,278 @@ export function downloadDoneKeyboard(hasAudio: boolean, source: string): InlineK
 }
 
 // ---------------------------------------------------------------------------
-// More tools (free OmegaTech API)
+// Dev tools (OSINT, DNS, domain and header checks)
 // ---------------------------------------------------------------------------
 
-export function toolsHtml(): string {
+export function devHtml(): string {
   const inner = [
-    `<b>${t("More tools")}</b>`,
+    `<b>${t("Dev tools")}</b>`,
     "",
-    `📜 <b>${t("Lyrics")}</b>`,
-    t("Send a song name and get its words."),
+    `🛰 <b>${t("IP OSINT")}</b>`,
+    t("Send an IP address and get its country, city, provider and network."),
     "",
-    `📱 <b>${t("WhatsApp profile")}</b>`,
-    t("Send a number and see the public WhatsApp name, about text and picture."),
+    `📱 <b>${t("Phone OSINT")}</b>`,
+    t("Send a number with the country code. Get the country, the format and the public WhatsApp profile."),
+    "",
+    `🧭 <b>${t("DNS records")}</b>`,
+    t("Send a domain and get its A, AAAA, CNAME, NS, MX and TXT records."),
+    "",
+    `🗂 <b>${t("Domain data")}</b>`,
+    t("Send a domain and get the registrar, the dates and the name servers."),
+    "",
+    `🛡 <b>${t("Header check")}</b>`,
+    t("Send a website link and see its status, its server and the security headers it misses."),
     "",
     `🌐 <b>${t("Website picture")}</b>`,
     t("Send a website link and get a picture of the page."),
     "",
-    `💬 <b>${t("WhatsApp reactions")}</b>`,
-    t("Put emojis on a WhatsApp channel post."),
-    "",
-    `<i>${t("These tools are free and need no account.")}</i>`,
+    `<i>${t("These tools read public information only. They are free and need no account.")}</i>`,
   ].join("\n");
 
-  return [`🛠 <b>${t("More tools")}</b>`, "", quote(box(inner))].join("\n");
+  return [`🛠 <b>${t("Dev tools")}</b>`, "", quote(box(inner))].join("\n");
 }
 
-export function toolsKeyboard(): InlineKeyboard {
+export function devKeyboard(): InlineKeyboard {
   const keyboard = new InlineKeyboard();
-  button(keyboard, `📜 ${t("Lyrics")}`, "tools:lyrics", "primary");
-  button(keyboard, `📱 ${t("WhatsApp profile")}`, "tools:wa", "success").row();
-  button(keyboard, `🌐 ${t("Website picture")}`, "tools:shot", "danger");
-  button(keyboard, `💬 ${t("WhatsApp reactions")}`, "tools:react", "primary").row();
-  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "success");
+  button(keyboard, `🛰 ${t("IP OSINT")}`, "dev:ip", "primary");
+  button(keyboard, `📱 ${t("Phone OSINT")}`, "dev:phone", "success").row();
+  button(keyboard, `🧭 ${t("DNS records")}`, "dev:dns", "danger");
+  button(keyboard, `🗂 ${t("Domain data")}`, "dev:whois", "primary").row();
+  button(keyboard, `🛡 ${t("Header check")}`, "dev:head", "success");
+  button(keyboard, `🌐 ${t("Website picture")}`, "dev:shot", "danger").row();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
   return keyboard;
 }
 
-/** One row of buttons that goes back to the tools card. */
-function toolsBack(keyboard: InlineKeyboard): InlineKeyboard {
-  button(keyboard, `🛠 ${t("More tools")}`, "menu:tools", "success");
+/** One row of buttons that goes back to the dev tools card. */
+function devBack(keyboard: InlineKeyboard): InlineKeyboard {
+  button(keyboard, `🛠 ${t("Dev tools")}`, "menu:dev", "success");
   button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
   return keyboard;
 }
 
-export function lyricsPromptHtml(): string {
+export function ipPromptHtml(): string {
   const inner = [
-    `<b>${t("Lyrics")}</b>`,
+    `<b>${t("IP OSINT")}</b>`,
     "",
-    t("Send the song name. Add the artist for a better match."),
-    "<code>? Shape of You Ed Sheeran</code>",
+    t("Send an IP address in a message."),
+    "<code>? 8.8.8.8</code>",
     "",
-    `<i>${t("The words come from a free lyrics service.")}</i>`,
+    `<i>${t("The bot shows the country, the city, the provider and whether the address belongs to a host or a proxy.")}</i>`,
   ].join("\n");
 
-  return [`📜 <b>${t("Lyrics")}</b>`, "", quote(box(inner))].join("\n");
+  return [`🛰 <b>${t("IP OSINT")}</b>`, "", quote(box(inner))].join("\n");
 }
 
-export function lyricsPromptKeyboard(): InlineKeyboard {
-  return toolsBack(new InlineKeyboard());
+export function ipPromptKeyboard(): InlineKeyboard {
+  return devBack(new InlineKeyboard());
 }
 
-/** The song title and artist, as a caption for the words. */
-export function lyricsTitleHtml(title: string, artist: string): string {
-  return [`📜 <b>${escapeHtml(short(title, 90))}</b>`, escapeHtml(short(artist, 90))]
-    .filter((line) => line.length > 0)
-    .join("\n");
-}
-
-export function waPromptHtml(): string {
+export function ipCardHtml(info: IpInfo): string {
+  const line = (label: string, value: string | number | undefined): string =>
+    value === undefined || value === "" ? "" : `<b>${t(label)}</b>: ${escapeHtml(String(value))}`;
+  const place = [info.city, info.region, info.country].filter((item) => item).join(", ");
   const inner = [
-    `<b>${t("WhatsApp profile")}</b>`,
+    `<code>${escapeHtml(info.ip)}</code>`,
+    info.type ? `<i>${escapeHtml(info.type)}</i>` : "",
     "",
-    t("Send the number with the country code. Only digits are needed."),
-    "<code>? 6281234567890</code>",
+    line("Place", place),
+    line("Postal code", info.postal),
+    line("Time zone", info.timezone),
+    info.latitude !== undefined && info.longitude !== undefined
+      ? `<b>${t("Position")}</b>: <code>${info.latitude}, ${info.longitude}</code>`
+      : "",
     "",
-    `<i>${t("The bot shows only what WhatsApp makes public: name, about text and picture.")}</i>`,
-  ].join("\n");
+    line("Provider", info.isp),
+    line("Organisation", info.org),
+    line("ASN", info.asn ? `AS${info.asn}` : undefined),
+    line("Hosting", info.isHosting ? t("yes") : t("no")),
+    line("Proxy or VPN", info.isProxy ? t("yes") : t("no")),
+  ].filter((item) => item.length > 0);
 
-  return [`📱 <b>${t("WhatsApp profile")}</b>`, "", quote(box(inner))].join("\n");
+  return [`🛰 <b>${t("IP OSINT")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
 }
 
-export function waPromptKeyboard(): InlineKeyboard {
-  return toolsBack(new InlineKeyboard());
-}
-
-export function waCardHtml(profile: { e164: string; name?: string; about?: string; publicProfile: boolean }): string {
-  const inner = [
-    `<b>${escapeHtml(profile.name ?? t("Private profile"))}</b>`,
-    `<code>${escapeHtml(profile.e164)}</code>`,
-    "",
-    profile.name ? `${t("Name")}: ${escapeHtml(short(profile.name, 60))}` : "",
-    profile.about ? `${t("About")}: ${escapeHtml(short(profile.about, 120))}` : "",
-    profile.publicProfile
-      ? `${t("Public profile")}: ✅`
-      : t("This number keeps its profile private."),
-    "",
-    `<i>${t("The picture of the profile is above, when WhatsApp shows one.")}</i>`,
-  ].filter((line) => line.length > 0);
-
-  return [`📱 <b>${t("WhatsApp profile")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
-}
-
-export function waCardKeyboard(): InlineKeyboard {
+export function ipCardKeyboard(): InlineKeyboard {
   const keyboard = new InlineKeyboard();
-  button(keyboard, `🔁 ${t("Another number")}`, "tools:wa", "success").row();
-  return toolsBack(keyboard);
+  button(keyboard, `🔁 ${t("Another IP")}`, "dev:ip", "success").row();
+  return devBack(keyboard);
+}
+
+export function phonePromptHtml(): string {
+  const inner = [
+    `<b>${t("Phone OSINT")}</b>`,
+    "",
+    t("Send the number with the country code. Digits and a plus sign only."),
+    "<code>? +6281234567890</code>",
+    "",
+    `<i>${t("The bot shows the country and the format, then the public WhatsApp name, about text and picture.")}</i>`,
+  ].join("\n");
+
+  return [`📱 <b>${t("Phone OSINT")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function phonePromptKeyboard(): InlineKeyboard {
+  return devBack(new InlineKeyboard());
+}
+
+export function phoneCardHtml(
+  info: PhoneInfo,
+  profile?: { name?: string; about?: string; publicProfile: boolean },
+  error?: string,
+): string {
+  const inner = [
+    `<b>${escapeHtml(info.e164)}</b>`,
+    "",
+    info.country ? `<b>${t("Country")}</b>: ${escapeHtml(`${info.flag ?? ""} ${info.country}`.trim())}` : "",
+    info.callingCode ? `<b>${t("Calling code")}</b>: <code>${escapeHtml(info.callingCode)}</code>` : "",
+    `<b>${t("National part")}</b>: <code>${escapeHtml(info.national)}</code>`,
+    info.plausible ? `${t("Length")}: ✅` : `${t("Length")}: ✖`,
+    "",
+    profile?.name ? `<b>${t("WhatsApp name")}</b>: ${escapeHtml(short(profile.name, 60))}` : "",
+    profile?.about ? `<b>${t("About")}</b>: ${escapeHtml(short(profile.about, 120))}` : "",
+    profile
+      ? profile.publicProfile
+        ? `${t("Public profile")}: ✅`
+        : t("The WhatsApp profile is private.")
+      : error
+        ? `<i>${t("WhatsApp data")}: ${escapeHtml(short(error, 100))}</i>`
+        : "",
+    "",
+    `<i>${t("The profile picture of the number is above, when WhatsApp shows one.")}</i>`,
+  ].filter((item) => item.length > 0);
+
+  return [`📱 <b>${t("Phone OSINT")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
+}
+
+export function phoneCardKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another number")}`, "dev:phone", "success").row();
+  return devBack(keyboard);
+}
+
+export function dnsPromptHtml(): string {
+  const inner = [
+    `<b>${t("DNS records")}</b>`,
+    "",
+    t("Send a domain in a message."),
+    "<code>? example.com</code>",
+    "",
+    `<i>${t("The bot asks for A, AAAA, CNAME, NS, MX and TXT records.")}</i>`,
+  ].join("\n");
+
+  return [`🧭 <b>${t("DNS records")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function dnsPromptKeyboard(): InlineKeyboard {
+  return devBack(new InlineKeyboard());
+}
+
+export function dnsCardHtml(info: DnsInfo): string {
+  const groups = ["A", "AAAA", "CNAME", "NS", "MX", "TXT"];
+  const lines: string[] = [`<b>${escapeHtml(info.domain)}</b>`, ""];
+  for (const type of groups) {
+    const records = info.records.filter((record) => record.type === type);
+    if (records.length === 0) continue;
+    lines.push(`<b>${type}</b>`);
+    for (const record of records.slice(0, 6)) {
+      lines.push(`<code>${escapeHtml(short(record.data, 90))}</code>`);
+    }
+    if (records.length > 6) lines.push(`<i>+${records.length - 6}</i>`);
+  }
+  if (lines.length === 2) lines.push(t("No records found."));
+
+  return [`🧭 <b>${t("DNS records")}</b>`, "", quote(box(lines.join("\n")))].join("\n");
+}
+
+export function dnsCardKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another domain")}`, "dev:dns", "success").row();
+  return devBack(keyboard);
+}
+
+export function whoisPromptHtml(): string {
+  const inner = [
+    `<b>${t("Domain data")}</b>`,
+    "",
+    t("Send a domain in a message."),
+    "<code>? example.com</code>",
+    "",
+    `<i>${t("The bot reads the public registration data: registrar, dates, status and name servers.")}</i>`,
+  ].join("\n");
+
+  return [`🗂 <b>${t("Domain data")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function whoisPromptKeyboard(): InlineKeyboard {
+  return devBack(new InlineKeyboard());
+}
+
+export function whoisCardHtml(info: DomainInfo): string {
+  const inner = [
+    `<b>${escapeHtml(info.domain)}</b>`,
+    "",
+    info.registrar ? `<b>${t("Registrar")}</b>: ${escapeHtml(short(info.registrar, 60))}` : "",
+    info.created ? `<b>${t("Created")}</b>: ${escapeHtml(info.created)}` : "",
+    info.updated ? `<b>${t("Changed")}</b>: ${escapeHtml(info.updated)}` : "",
+    info.expires ? `<b>${t("Expires")}</b>: ${escapeHtml(info.expires)}` : "",
+    info.status.length > 0 ? `<b>${t("Status")}</b>: ${escapeHtml(short(info.status.join(", "), 140))}` : "",
+    info.nameservers.length > 0
+      ? `<b>${t("Name servers")}</b>: ${escapeHtml(info.nameservers.join(", "))}`
+      : "",
+  ].filter((item) => item.length > 0);
+
+  return [`🗂 <b>${t("Domain data")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
+}
+
+export function whoisCardKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another domain")}`, "dev:whois", "success").row();
+  return devBack(keyboard);
+}
+
+export function headPromptHtml(): string {
+  const inner = [
+    `<b>${t("Header check")}</b>`,
+    "",
+    t("Send a website link in a message."),
+    "<code>? https://example.com</code>",
+    "",
+    `<i>${t("The bot shows the answer code, the server and the security headers the site misses.")}</i>`,
+  ].join("\n");
+
+  return [`🛡 <b>${t("Header check")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function headPromptKeyboard(): InlineKeyboard {
+  return devBack(new InlineKeyboard());
+}
+
+export function headCardHtml(scan: HeaderScan): string {
+  const inner = [
+    `<b>${escapeHtml(short(scan.finalUrl, 80))}</b>`,
+    "",
+    `<b>${t("Answer")}</b>: <code>${scan.status}</code>`,
+    scan.server ? `<b>${t("Server")}</b>: ${escapeHtml(short(scan.server, 50))}` : "",
+    scan.poweredBy ? `<b>${t("Powered by")}</b>: ${escapeHtml(short(scan.poweredBy, 50))}` : "",
+    scan.contentType ? `<b>${t("Content")}</b>: ${escapeHtml(scan.contentType)}` : "",
+    "",
+    `<b>${t("Security headers")}</b>`,
+    scan.present.length > 0 ? `✅ ${escapeHtml(scan.present.join(", "))}` : "",
+    scan.missing.length > 0 ? `✖ ${escapeHtml(scan.missing.join(", "))}` : `${t("None missing")} ✅`,
+    scan.missing.includes("HSTS") ? `<i>${t("No HSTS: the site can be reached over plain HTTP.")}</i>` : "",
+    scan.missing.includes("CSP") ? `<i>${t("No CSP: the site has no rule against injected scripts.")}</i>` : "",
+    scan.cookies.length > 0 ? "" : "",
+    scan.cookies.length > 0 ? `<b>${t("Cookies")}</b>: ${escapeHtml(scan.cookies.join(", "))}` : "",
+  ].filter((item) => item.length > 0);
+
+  return [`🛡 <b>${t("Header check")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
+}
+
+export function headCardKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another site")}`, "dev:head", "success").row();
+  return devBack(keyboard);
 }
 
 export type ShotDevice = "desktop" | "mobile";
@@ -988,48 +1157,7 @@ export function shotKeyboard(device: ShotDevice): InlineKeyboard {
   const mark = (on: boolean): string => (on ? "✅" : "▫️");
   button(keyboard, `${mark(device === "desktop")} 🖥 ${t("Desktop")}`, "shot:d:desktop", "primary");
   button(keyboard, `${mark(device === "mobile")} 📱 ${t("Mobile")}`, "shot:d:mobile", "success").row();
-  return toolsBack(keyboard);
-}
-
-/** The six emojis the reaction tool offers. */
-export const CHANNEL_EMOJIS: Array<[string, string]> = [
-  ["fire", "🔥"],
-  ["heart", "❤️"],
-  ["like", "👍"],
-  ["laugh", "😂"],
-  ["wow", "😮"],
-  ["party", "🎉"],
-];
-
-export function emojiOf(key: string): string | undefined {
-  return CHANNEL_EMOJIS.find(([name]) => name === key)?.[1];
-}
-
-export function reactHtml(emojis: string[]): string {
-  const inner = [
-    `<b>${t("WhatsApp reactions")}</b>`,
-    "",
-    t("Send the link of a WhatsApp channel post."),
-    "<code>? https://whatsapp.com/channel/CODE/123</code>",
-    "",
-    `${t("Your emojis")}: ${emojis.join(" ")}`,
-    "",
-    `<i>${t("Tap an emoji to add or remove it. The reaction goes to the post you send.")}</i>`,
-    `<i>${t("You need the channel post link, not only the channel link.")}</i>`,
-  ].join("\n");
-
-  return [`💬 <b>${t("WhatsApp reactions")}</b>`, "", quote(box(inner))].join("\n");
-}
-
-export function reactKeyboard(emojis: string[]): InlineKeyboard {
-  const keyboard = new InlineKeyboard();
-  CHANNEL_EMOJIS.forEach(([key, emoji], index) => {
-    const mark = emojis.includes(emoji) ? "✅" : "▫️";
-    const colors: ButtonStyle[] = ["primary", "success", "danger"];
-    button(keyboard, `${mark} ${emoji}`, `react:e:${key}`, colors[index % 3]!);
-    if (index % 3 === 2) keyboard.row();
-  });
-  return toolsBack(keyboard);
+  return devBack(keyboard);
 }
 
 // ---------------------------------------------------------------------------

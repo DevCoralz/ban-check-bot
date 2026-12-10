@@ -55,30 +55,34 @@ import {
   videoHtml,
   videoKeyboard,
   creatorDoneKeyboard,
-  toolsHtml,
-  toolsKeyboard,
-  lyricsPromptHtml,
-  lyricsPromptKeyboard,
-  lyricsTitleHtml,
-  waPromptHtml,
-  waPromptKeyboard,
-  waCardHtml,
-  waCardKeyboard,
+  devHtml,
+  devKeyboard,
+  ipPromptHtml,
+  ipPromptKeyboard,
+  ipCardHtml,
+  ipCardKeyboard,
+  phonePromptHtml,
+  phonePromptKeyboard,
+  phoneCardHtml,
+  phoneCardKeyboard,
+  dnsPromptHtml,
+  dnsPromptKeyboard,
+  dnsCardHtml,
+  dnsCardKeyboard,
+  whoisPromptHtml,
+  whoisPromptKeyboard,
+  whoisCardHtml,
+  whoisCardKeyboard,
+  headPromptHtml,
+  headPromptKeyboard,
+  headCardHtml,
+  headCardKeyboard,
   shotHtml,
   shotKeyboard,
-  reactHtml,
-  reactKeyboard,
-  emojiOf,
   type CreatorView,
 } from "./menu.js";
-import {
-  findLyrics,
-  isChannelPost,
-  OmegaError,
-  reactToChannel,
-  websiteShot,
-  whatsappProfile,
-} from "./omega.js";
+import { OmegaError, websiteShot, whatsappProfile } from "./omega.js";
+import { DevError, dnsLookup, domainLookup, headerScan, ipLookup, parsePhone } from "./devtools.js";
 import {
   CreatorError,
   generateImage,
@@ -978,22 +982,19 @@ function prefsOf(userId: number): VoiceSettings {
 const imgWaiting = new Set<number>();
 const vidWaiting = new Set<number>();
 
-// Users who pressed one of the free OmegaTech tools and now must send input.
-const lyricsWaiting = new Set<number>();
-const waWaiting = new Set<number>();
+// Users who pressed a dev tool and now must send input.
+const ipWaiting = new Set<number>();
+const phoneWaiting = new Set<number>();
+const dnsWaiting = new Set<number>();
+const whoisWaiting = new Set<number>();
+const headWaiting = new Set<number>();
 const shotWaiting = new Set<number>();
-const reactWaiting = new Set<number>();
 
-// The screen size for a website picture, and the emojis for a reaction.
+// The screen size for a website picture.
 const shotDevice = new Map<number, "desktop" | "mobile">();
-const reactEmojis = new Map<number, string[]>();
 
 function shotDeviceOf(userId: number): "desktop" | "mobile" {
   return shotDevice.get(userId) ?? "desktop";
-}
-
-function reactEmojisOf(userId: number): string[] {
-  return reactEmojis.get(userId) ?? ["🔥"];
 }
 
 // The style and size each user picked for the image and video tools.
@@ -1262,101 +1263,139 @@ bot.callbackQuery("menu:conv", async (ctx) => {
 // Text to voice
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// More tools (free OmegaTech API)
-// ---------------------------------------------------------------------------
-
-/** Split long words into messages Telegram accepts. */
-function splitText(text: string, limit = 3500): string[] {
-  const lines = text.split("\n");
-  const parts: string[] = [];
-  let current = "";
-  for (const line of lines) {
-    if (current.length + line.length + 1 > limit) {
-      if (current) parts.push(current);
-      if (line.length > limit) {
-        for (let index = 0; index < line.length; index += limit) {
-          parts.push(line.slice(index, index + limit));
-        }
-        current = "";
-        continue;
-      }
-      current = line;
-    } else {
-      current = current ? `${current}\n${line}` : line;
-    }
-  }
-  if (current) parts.push(current);
-  return parts;
-}
-
-async function runLyrics(ctx: Context, text: string): Promise<void> {
-  const query = text.trim();
-  if (!query || isLink(query)) {
-    await sendCard(ctx, lyricsPromptHtml(), lyricsPromptKeyboard());
+async function runIp(ctx: Context, text: string): Promise<void> {
+  const value = text.trim();
+  if (!value || isLink(value)) {
+    await sendCard(ctx, ipPromptHtml(), ipPromptKeyboard());
     return;
   }
-  const notice = await ctx.reply(quote(`📜 ${t("Looking for the words")}…`), { parse_mode: "HTML" });
+
+  const notice = await ctx.reply(quote(`🛰 ${t("Reading the address")}…`), { parse_mode: "HTML" });
   try {
-    const song = await findLyrics(query);
+    const info = await ipLookup(value);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
-    for (const part of splitText(song.lyrics, 3500)) {
-      await ctx.reply(`<blockquote>${escapeHtml(part)}</blockquote>`, { parse_mode: "HTML" });
-    }
-    await sendCard(ctx, lyricsTitleHtml(song.title, song.artist), lyricsPromptKeyboard());
+    await sendCard(ctx, ipCardHtml(info), ipCardKeyboard());
   } catch (error) {
-    const message = error instanceof OmegaError ? error.message : String(error);
-    console.warn("Lyrics failed:", message);
+    const message = error instanceof DevError ? error.message : String(error);
+    console.warn("IP lookup failed:", message);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
-      quote(`✖ ${t("Could not find the words")}: ${escapeHtml(clip(message, 140))}`),
-      lyricsPromptKeyboard(),
+      quote(`✖ ${t("Could not read that address")}: ${escapeHtml(clip(message, 140))}`),
+      ipPromptKeyboard(),
     );
   }
 }
 
-async function runWaProfile(ctx: Context, text: string): Promise<void> {
+async function runPhone(ctx: Context, text: string): Promise<void> {
   const raw = text.trim();
   if (!raw || isLink(raw)) {
-    await sendCard(ctx, waPromptHtml(), waPromptKeyboard());
-    return;
-  }
-  const number = raw.replace(/[^\d]/g, "");
-  if (number.length < 7) {
-    await sendCard(
-      ctx,
-      quote(`✖ ${t("Send the number with the country code")}.\n<code>6281234567890</code>`),
-      waPromptKeyboard(),
-    );
+    await sendCard(ctx, phonePromptHtml(), phonePromptKeyboard());
     return;
   }
 
-  const notice = await ctx.reply(quote(`📱 ${t("Reading the profile")}…`), { parse_mode: "HTML" });
+  let info: ReturnType<typeof parsePhone>;
   try {
-    const profile = await whatsappProfile(number);
-    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
-    const caption = waCardHtml(profile);
-    const photo = profile.photo ? await fetchThumb(profile.photo) : undefined;
-    if (photo) {
-      await dropLastCard(ctx);
-      const sent = await ctx.replyWithPhoto(new InputFile(photo, "profile.jpg"), {
-        caption,
-        parse_mode: "HTML",
-        reply_markup: waCardKeyboard(),
-      });
-      lastCard.set(sent.chat.id, sent.message_id);
-      return;
-    }
-    await sendCard(ctx, caption, waCardKeyboard());
+    info = parsePhone(raw);
   } catch (error) {
-    const message = error instanceof OmegaError ? error.message : String(error);
-    console.warn("WhatsApp profile failed:", message);
+    const message = error instanceof DevError ? error.message : String(error);
+    await sendCard(ctx, quote(`✖ ${escapeHtml(clip(message, 140))}`), phonePromptKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`📱 ${t("Reading the number")}…`), { parse_mode: "HTML" });
+  let profile: { name?: string; about?: string; publicProfile: boolean; photo?: string } | undefined;
+  let problem: string | undefined;
+  try {
+    profile = await whatsappProfile(info.e164);
+  } catch (error) {
+    problem = error instanceof OmegaError ? error.message : String(error);
+  }
+  await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+
+  const caption = phoneCardHtml(info, profile, problem);
+  const photo = profile?.photo ? await fetchThumb(profile.photo) : undefined;
+  if (photo) {
+    await dropLastCard(ctx);
+    const sent = await ctx.replyWithPhoto(new InputFile(photo, "profile.jpg"), {
+      caption,
+      parse_mode: "HTML",
+      reply_markup: phoneCardKeyboard(),
+    });
+    lastCard.set(sent.chat.id, sent.message_id);
+    return;
+  }
+  await sendCard(ctx, caption, phoneCardKeyboard());
+}
+
+async function runDns(ctx: Context, text: string): Promise<void> {
+  const value = text.trim();
+  if (!value || isLink(value)) {
+    await sendCard(ctx, dnsPromptHtml(), dnsPromptKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🧭 ${t("Reading the records")}…`), { parse_mode: "HTML" });
+  try {
+    const info = await dnsLookup(value);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, dnsCardHtml(info), dnsCardKeyboard());
+  } catch (error) {
+    const message = error instanceof DevError ? error.message : String(error);
+    console.warn("DNS lookup failed:", message);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
-      quote(`✖ ${t("Could not read that number")}: ${escapeHtml(clip(message, 140))}`),
-      waPromptKeyboard(),
+      quote(`✖ ${t("Could not read that domain")}: ${escapeHtml(clip(message, 140))}`),
+      dnsPromptKeyboard(),
+    );
+  }
+}
+
+async function runWhois(ctx: Context, text: string): Promise<void> {
+  const value = text.trim();
+  if (!value || isLink(value)) {
+    await sendCard(ctx, whoisPromptHtml(), whoisPromptKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🗂 ${t("Reading the domain data")}…`), { parse_mode: "HTML" });
+  try {
+    const info = await domainLookup(value);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, whoisCardHtml(info), whoisCardKeyboard());
+  } catch (error) {
+    const message = error instanceof DevError ? error.message : String(error);
+    console.warn("Domain lookup failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not read that domain")}: ${escapeHtml(clip(message, 140))}`),
+      whoisPromptKeyboard(),
+    );
+  }
+}
+
+async function runHead(ctx: Context, text: string): Promise<void> {
+  const value = text.trim();
+  if (!value || !isLink(value)) {
+    await sendCard(ctx, headPromptHtml(), headPromptKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🛡 ${t("Reading the headers")}…`), { parse_mode: "HTML" });
+  try {
+    const scan = await headerScan(value);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, headCardHtml(scan), headCardKeyboard());
+  } catch (error) {
+    const message = error instanceof DevError ? error.message : String(error);
+    console.warn("Header check failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not read that site")}: ${escapeHtml(clip(message, 140))}`),
+      headPromptKeyboard(),
     );
   }
 }
@@ -1393,56 +1432,42 @@ async function runShot(ctx: Context, text: string): Promise<void> {
   }
 }
 
-async function runReact(ctx: Context, text: string): Promise<void> {
-  const userId = ctx.from?.id ?? 0;
-  const emojis = reactEmojisOf(userId);
-  const link = text.trim();
-  if (!isChannelPost(link)) {
-    await sendCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
-    return;
-  }
-
-  const notice = await ctx.reply(quote(`💬 ${t("Sending the reaction")}…`), { parse_mode: "HTML" });
-  const sent = emojis.join(" ");
-  try {
-    const detail = await reactToChannel(link, emojis.join(","));
-    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
-    await sendCard(
-      ctx,
-      quote(
-        `✅ <b>${t("Reaction sent")}</b>\n\n${t("Emojis")}: ${escapeHtml(sent)}\n<i>${escapeHtml(clip(detail, 120))}</i>`,
-      ),
-      reactKeyboard(emojis),
-    );
-  } catch (error) {
-    const message = error instanceof OmegaError ? error.message : String(error);
-    console.warn("Reaction failed:", message);
-    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
-    const hint = /404|upstream|failed|not configured|ENOTFOUND/i.test(message)
-      ? `${t("The free reaction service is down right now. Try again later.")}`
-      : clip(message, 140);
-    await sendCard(ctx, quote(`✖ ${t("Could not send the reaction")}: ${escapeHtml(hint)}`), reactKeyboard(emojis));
-  }
-}
-
-bot.callbackQuery("menu:tools", async (ctx) => {
+bot.callbackQuery("menu:dev", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await showCard(ctx, toolsHtml(), toolsKeyboard());
+  await showCard(ctx, devHtml(), devKeyboard());
 });
 
-bot.callbackQuery("tools:lyrics", async (ctx) => {
-  lyricsWaiting.add(ctx.from.id);
-  await ctx.answerCallbackQuery({ text: `📜 ${t("Send the song name")}` });
-  await showCard(ctx, lyricsPromptHtml(), lyricsPromptKeyboard());
+bot.callbackQuery("dev:ip", async (ctx) => {
+  ipWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🛰 ${t("Send an IP address")}` });
+  await showCard(ctx, ipPromptHtml(), ipPromptKeyboard());
 });
 
-bot.callbackQuery("tools:wa", async (ctx) => {
-  waWaiting.add(ctx.from.id);
+bot.callbackQuery("dev:phone", async (ctx) => {
+  phoneWaiting.add(ctx.from.id);
   await ctx.answerCallbackQuery({ text: `📱 ${t("Send the number")}` });
-  await showCard(ctx, waPromptHtml(), waPromptKeyboard());
+  await showCard(ctx, phonePromptHtml(), phonePromptKeyboard());
 });
 
-bot.callbackQuery("tools:shot", async (ctx) => {
+bot.callbackQuery("dev:dns", async (ctx) => {
+  dnsWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🧭 ${t("Send the domain")}` });
+  await showCard(ctx, dnsPromptHtml(), dnsPromptKeyboard());
+});
+
+bot.callbackQuery("dev:whois", async (ctx) => {
+  whoisWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🗂 ${t("Send the domain")}` });
+  await showCard(ctx, whoisPromptHtml(), whoisPromptKeyboard());
+});
+
+bot.callbackQuery("dev:head", async (ctx) => {
+  headWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🛡 ${t("Send the website link")}` });
+  await showCard(ctx, headPromptHtml(), headPromptKeyboard());
+});
+
+bot.callbackQuery("dev:shot", async (ctx) => {
   shotWaiting.add(ctx.from.id);
   await ctx.answerCallbackQuery({ text: `🌐 ${t("Send the website link")}` });
   const device = shotDeviceOf(ctx.from.id);
@@ -1455,29 +1480,6 @@ bot.callbackQuery(/^shot:d:(desktop|mobile)$/, async (ctx) => {
   shotWaiting.add(ctx.from.id);
   await ctx.answerCallbackQuery();
   await showCard(ctx, shotHtml(device), shotKeyboard(device));
-});
-
-bot.callbackQuery("tools:react", async (ctx) => {
-  reactWaiting.add(ctx.from.id);
-  await ctx.answerCallbackQuery({ text: `💬 ${t("Send the channel post link")}` });
-  const emojis = reactEmojisOf(ctx.from.id);
-  await showCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
-});
-
-bot.callbackQuery(/^react:e:([a-z]+)$/, async (ctx) => {
-  const emoji = emojiOf(ctx.match[1] ?? "");
-  if (!emoji) {
-    await ctx.answerCallbackQuery();
-    return;
-  }
-  const current = reactEmojisOf(ctx.from.id);
-  const next = current.includes(emoji) ? current.filter((item) => item !== emoji) : [...current, emoji];
-  // At least one emoji must stay, or the post gets no reaction.
-  const emojis = next.length > 0 ? next : current;
-  reactEmojis.set(ctx.from.id, emojis);
-  reactWaiting.add(ctx.from.id);
-  await ctx.answerCallbackQuery();
-  await showCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
 });
 
 async function runVoice(ctx: Context, text: string): Promise<void> {
@@ -1869,26 +1871,59 @@ bot.callbackQuery("dl:audio", async (ctx) => {
   }
 });
 
-bot.command("lyrics", async (ctx) => {
+bot.command(["ip", "ipinfo"], async (ctx) => {
   if (!(await guard(ctx))) return;
   const payload = ctx.match?.trim() ?? "";
   if (!payload) {
-    if (ctx.from) lyricsWaiting.add(ctx.from.id);
-    await sendCard(ctx, lyricsPromptHtml(), lyricsPromptKeyboard());
+    if (ctx.from) ipWaiting.add(ctx.from.id);
+    await sendCard(ctx, ipPromptHtml(), ipPromptKeyboard());
     return;
   }
-  await runLyrics(ctx, payload);
+  await runIp(ctx, payload);
 });
 
-bot.command(["wa", "waprofile"], async (ctx) => {
+bot.command(["phone", "number"], async (ctx) => {
   if (!(await guard(ctx))) return;
   const payload = ctx.match?.trim() ?? "";
   if (!payload) {
-    if (ctx.from) waWaiting.add(ctx.from.id);
-    await sendCard(ctx, waPromptHtml(), waPromptKeyboard());
+    if (ctx.from) phoneWaiting.add(ctx.from.id);
+    await sendCard(ctx, phonePromptHtml(), phonePromptKeyboard());
     return;
   }
-  await runWaProfile(ctx, payload);
+  await runPhone(ctx, payload);
+});
+
+bot.command(["dns", "dig"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) dnsWaiting.add(ctx.from.id);
+    await sendCard(ctx, dnsPromptHtml(), dnsPromptKeyboard());
+    return;
+  }
+  await runDns(ctx, payload);
+});
+
+bot.command(["whois", "domain"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) whoisWaiting.add(ctx.from.id);
+    await sendCard(ctx, whoisPromptHtml(), whoisPromptKeyboard());
+    return;
+  }
+  await runWhois(ctx, payload);
+});
+
+bot.command(["head", "headers"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) headWaiting.add(ctx.from.id);
+    await sendCard(ctx, headPromptHtml(), headPromptKeyboard());
+    return;
+  }
+  await runHead(ctx, payload);
 });
 
 bot.command(["ss", "shot", "screenshot"], async (ctx) => {
@@ -1901,18 +1936,6 @@ bot.command(["ss", "shot", "screenshot"], async (ctx) => {
     return;
   }
   await runShot(ctx, payload);
-});
-
-bot.command(["react", "reach"], async (ctx) => {
-  if (!(await guard(ctx))) return;
-  const payload = ctx.match?.trim() ?? "";
-  if (!payload) {
-    if (ctx.from) reactWaiting.add(ctx.from.id);
-    const emojis = ctx.from ? reactEmojisOf(ctx.from.id) : ["🔥"];
-    await sendCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
-    return;
-  }
-  await runReact(ctx, payload);
 });
 
 bot.command("check", async (ctx) => {
@@ -2006,22 +2029,29 @@ bot.on("message:text", async (ctx) => {
     return;
   }
 
-  // After a tool button, the next message is its input.
-  if (from && !text.startsWith("/") && lyricsWaiting.delete(from.id)) {
-    await runLyrics(ctx, text);
+  // After a dev tool button, the next message is its input.
+  if (from && !text.startsWith("/") && ipWaiting.delete(from.id)) {
+    await runIp(ctx, text);
     return;
   }
-  if (from && !text.startsWith("/") && waWaiting.delete(from.id)) {
-    await runWaProfile(ctx, text);
+  if (from && !text.startsWith("/") && phoneWaiting.delete(from.id)) {
+    await runPhone(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && dnsWaiting.delete(from.id)) {
+    await runDns(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && whoisWaiting.delete(from.id)) {
+    await runWhois(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && headWaiting.delete(from.id)) {
+    await runHead(ctx, text);
     return;
   }
   if (from && !text.startsWith("/") && shotWaiting.delete(from.id)) {
     await runShot(ctx, text);
-    return;
-  }
-  // A channel post link is a link, so this check comes before the downloader.
-  if (from && !text.startsWith("/") && reactWaiting.delete(from.id)) {
-    await runReact(ctx, text);
     return;
   }
 
@@ -2155,10 +2185,12 @@ await bot.api
     { command: "ff", description: "Free Fire player profile from a UID" },
     { command: "dl", description: "Download a video from a link" },
     { command: "xv", description: "Search XVideos by name" },
-    { command: "lyrics", description: "Find the words of a song" },
-    { command: "wa", description: "WhatsApp profile from a number" },
+    { command: "ip", description: "IP address data" },
+    { command: "phone", description: "Phone and WhatsApp OSINT" },
+    { command: "dns", description: "DNS records of a domain" },
+    { command: "whois", description: "Registration data of a domain" },
+    { command: "head", description: "Headers and security of a website" },
     { command: "ss", description: "Picture of a website" },
-    { command: "react", description: "React to a WhatsApp channel post" },
     { command: "help", description: "How to use this bot" },
     { command: "check", description: "Alias for ? <numbers>" },
     { command: "broadcast", description: "Send a message to all users/chats" },

@@ -1,6 +1,6 @@
 // Free tools from the OmegaTech API (api.omegatech.app), which needs no key:
-// song lyrics, a WhatsApp profile from a number, a website screenshot and
-// emoji reactions on a WhatsApp channel post.
+// AI pictures, AI video clips, a WhatsApp profile from a number and a website
+// screenshot.
 
 const BASE = "https://api.omegatech.app";
 
@@ -42,25 +42,105 @@ async function getJson(path: string, timeoutMs = 60_000): Promise<OmegaBody> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Lyrics
-// ---------------------------------------------------------------------------
-
-export interface SongLyrics {
-  title: string;
-  artist: string;
-  lyrics: string;
+/** Download a file the API points at. */
+async function fetchFile(link: string, timeoutMs = 120_000): Promise<Buffer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(link, { signal: controller.signal, redirect: "follow" });
+    if (!response.ok) throw new OmegaError("The file did not download.");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0) throw new OmegaError("The file is empty.");
+    return bytes;
+  } catch (error) {
+    if (error instanceof OmegaError) throw error;
+    throw new OmegaError("The file did not download.");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-export async function findLyrics(query: string): Promise<SongLyrics> {
-  const body = await getJson(`/api/tools/lyrics?query=${encodeURIComponent(query)}`, 45_000);
-  const lyrics = typeof body.lyrics === "string" ? body.lyrics.trim() : "";
-  if (body.found === false || !lyrics) throw new OmegaError("No lyrics found for that song.");
-  return {
-    title: typeof body.title === "string" ? body.title : query,
-    artist: typeof body.artist === "string" ? body.artist : "",
-    lyrics,
-  };
+/** Pick the first text value that looks like a link. */
+function firstLink(data: Record<string, unknown>): string {
+  for (const key of ["imageUrl", "image_url", "url", "videoUrl", "video_url", "output", "result"]) {
+    const value = data[key];
+    if (typeof value === "string" && value.startsWith("http")) return value;
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------------------
+// Images
+// ---------------------------------------------------------------------------
+
+export type OmegaRatio = "square" | "portrait" | "landscape";
+
+const RATIO_TEXT: Record<OmegaRatio, string> = {
+  square: "1:1",
+  portrait: "9:16",
+  landscape: "16:9",
+};
+
+
+
+/**
+ * Make one picture. Three free OmegaTech makers are tried in turn, because
+ * any one of them can be down on a given day.
+ */
+export async function omegaImage(prompt: string, ratio: OmegaRatio): Promise<Buffer> {
+  const text = prompt.trim();
+  if (!text) throw new OmegaError("Send a description of the picture.");
+
+  // Only the first maker takes the shape of the picture. The other two give a
+  // square one, which the caller fits to the picked size.
+  const attempts: string[] = [
+    `/api/ai/Ai-gen-image?prompt=${encodeURIComponent(text)}&ratio=${RATIO_TEXT[ratio]}`,
+    `/api/ai/easemate-image?action=generate&prompt=${encodeURIComponent(text)}`,
+    `/api/ai/Z-text2image?action=generate&prompt=${encodeURIComponent(text)}`,
+  ];
+
+  let lastError = "The picture service did not answer.";
+  for (const path of attempts) {
+    try {
+      const body = await getJson(path, 120_000);
+      const data = (body.data ?? body) as Record<string, unknown>;
+      const link = firstLink(data);
+      if (!link) throw new OmegaError("The picture service sent no picture.");
+      const bytes = await fetchFile(link);
+      if (bytes.length > 9 * 1024 * 1024) throw new OmegaError("The picture is too big for Telegram.");
+      return bytes;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+  }
+  throw new OmegaError(lastError);
+}
+
+// ---------------------------------------------------------------------------
+// Video clips
+// ---------------------------------------------------------------------------
+
+/**
+ * Make one short AI video clip (about 5 seconds). `sound` asks the service for
+ * its own audio track.
+ */
+export async function omegaVideo(
+  prompt: string,
+  ratio: OmegaRatio,
+  sound = true,
+): Promise<Buffer> {
+  const text = prompt.trim();
+  if (!text) throw new OmegaError("Send a description of the clip.");
+  const path =
+    `/api/ai/Txt2video?action=generate&prompt=${encodeURIComponent(text)}` +
+    `&ratio=${RATIO_TEXT[ratio]}&sound=${sound ? "true" : "false"}`;
+  const body = await getJson(path, 240_000);
+  const data = (body.data ?? body) as Record<string, unknown>;
+  const link = firstLink(data);
+  if (!link) throw new OmegaError("The video service sent no video.");
+  const bytes = await fetchFile(link, 180_000);
+  if (bytes.length < 10_000) throw new OmegaError("The video came out empty.");
+  return bytes;
 }
 
 // ---------------------------------------------------------------------------
@@ -79,7 +159,7 @@ export async function whatsappProfile(number: string): Promise<WaProfile> {
   const clean = number.replace(/[^\d]/g, "");
   if (clean.length < 7) throw new OmegaError("Send the number with the country code.");
   const body = await getJson(`/api/tools/whatsapp-profile?number=${encodeURIComponent(clean)}`, 45_000);
-  const data = (body.data ?? {}) as Record<string, unknown>;
+  const data = (body.data ?? body) as Record<string, unknown>;
   return {
     e164: typeof data.e164 === "string" ? data.e164 : `+${clean}`,
     name: typeof data.name === "string" && data.name.trim() ? data.name.trim() : undefined,
@@ -100,63 +180,10 @@ export async function websiteShot(url: string, device: ShotDevice): Promise<Buff
     `/api/tools/ssweb?action=screenshot&device=${device}&url=${encodeURIComponent(url)}`,
     90_000,
   );
-  const data = (body.data ?? {}) as Record<string, unknown>;
-  const link = typeof data.screenshot_url === "string" ? data.screenshot_url : "";
+  const data = (body.data ?? body) as Record<string, unknown>;
+  const link = typeof data.screenshot_url === "string" ? data.screenshot_url : firstLink(data);
   if (!link) throw new OmegaError("The screenshot service sent no picture.");
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60_000);
-  try {
-    const response = await fetch(link, { signal: controller.signal });
-    if (!response.ok) throw new OmegaError("The screenshot did not download.");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0) throw new OmegaError("The screenshot is empty.");
-    if (bytes.length > 9 * 1024 * 1024) throw new OmegaError("The screenshot is too big for Telegram.");
-    return bytes;
-  } catch (error) {
-    if (error instanceof OmegaError) throw error;
-    throw new OmegaError("The screenshot did not download.");
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// WhatsApp channel reactions
-// ---------------------------------------------------------------------------
-
-/** A channel post link looks like https://whatsapp.com/channel/CODE/123. */
-export function isChannelPost(url: string): boolean {
-  return /^https?:\/\/(www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+\/\d+/i.test(url.trim());
-}
-
-/**
- * Put emojis on a channel post. Two free services are tried, because either
- * of them can be down on a given day.
- */
-export async function reactToChannel(link: string, emojis: string): Promise<string> {
-  const url = link.trim();
-  if (!isChannelPost(url)) {
-    throw new OmegaError("Send a channel post link that ends with the post number.");
-  }
-  const list = emojis.trim() || "🔥";
-  const query = `url=${encodeURIComponent(url)}&emojis=${encodeURIComponent(list)}&reaction=${encodeURIComponent(list)}`;
-  const attempts = [`/api/tools/react-channel?action=react&${query}`, `/api/fun/ReactCH?action=react&${query}`];
-
-  let lastError = "The reaction service did not answer.";
-  for (const path of attempts) {
-    try {
-      const body = await getJson(path, 90_000);
-      const text =
-        typeof body.message === "string"
-          ? body.message
-          : typeof body.result === "string"
-            ? body.result
-            : "Reaction sent.";
-      return text;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-    }
-  }
-  throw new OmegaError(lastError);
+  const bytes = await fetchFile(link, 60_000);
+  if (bytes.length > 9 * 1024 * 1024) throw new OmegaError("The screenshot is too big for Telegram.");
+  return bytes;
 }
