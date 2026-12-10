@@ -33,7 +33,8 @@ export function menuKeyboard(): InlineKeyboard {
   button(keyboard, `🎵 ${t("Music")}`, "menu:music", "danger").row();
   button(keyboard, `🎮 ${t("Free Fire")}`, "menu:ff", "primary");
   button(keyboard, `📥 ${t("Downloader")}`, "menu:dl", "success").row();
-  button(keyboard, `🎬 ${t("MP4 to MP3")}`, "menu:conv", "danger");
+  button(keyboard, `🎬 ${t("MP4 to MP3")}`, "menu:conv", "danger").row();
+  button(keyboard, `🗣 ${t("Text to voice")}`, "menu:voice", "primary");
   return keyboard;
 }
 
@@ -59,6 +60,9 @@ export function menuHtml(): string {
     "",
     `🎬 <b>${t("MP4 to MP3")}</b>`,
     t("Turn a video file into an MP3 audio file."),
+    "",
+    `🗣 <b>${t("Text to voice")}</b>`,
+    t("Send words and get a voice note that speaks them."),
     "",
     `<i>${t("Choose a tool below.")}</i>`,
   ].join("\n");
@@ -519,6 +523,49 @@ export function converterKeyboard(): InlineKeyboard {
   button(keyboard, `🔁 ${t("Another file")}`, "menu:conv", "success");
   button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
   return keyboard;
+}
+
+// ---------------------------------------------------------------------------
+// Text to voice
+// ---------------------------------------------------------------------------
+
+/** Ask the user to send the words to speak. */
+export function voiceHtml(): string {
+  const inner = [
+    `<b>${t("Text to voice")}</b>`,
+    "",
+    t("Send the words in a message. The bot sends back a voice note that speaks them."),
+    "<code>? Hello, this is my bot.</code>",
+    "",
+    `<b>${t("Say the language")}</b>`,
+    t("The voice reads English by default. Write the words in the language you want."),
+    "",
+    `<i>${t("Up to 1200 letters in one message.")}</i>`,
+    `<i>${t("No line break is needed. Just send the text.")}</i>`,
+  ].join("\n");
+
+  return [`🗣 <b>${t("Text to voice")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function voiceKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another text")}`, "menu:voice", "success");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+/** Card shown after a voice note is sent. */
+export function voiceDoneHtml(text: string, engine: string, chars: number): string {
+  const inner = [
+    `<b>${t("Voice ready")}</b>`,
+    "",
+    `<blockquote>${escapeHtml(text.length > 160 ? `${text.slice(0, 159)}…` : text)}</blockquote>`,
+    "",
+    `${t("Letters")}: <b>${chars}</b>`,
+    `${t("Engine")}: <b>${escapeHtml(engine)}</b>`,
+  ].join("\n");
+
+  return [`🗣 <b>${t("Text to voice")}</b>`, "", quote(box(inner))].join("\n");
 }
 
 /** Ask for a name to search on XVideos. */

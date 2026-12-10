@@ -45,6 +45,9 @@ import {
   xvResultsHtml,
   xvResultsKeyboard,
   readKeyboard,
+  voiceDoneHtml,
+  voiceHtml,
+  voiceKeyboard,
 } from "./menu.js";
 import {
   fetchAudio,
@@ -73,6 +76,7 @@ import {
 } from "./downloader.js";
 import { getMail, getPrefs, mailMinutesLeft, putMail, setPrefs, type MailPrefs } from "./tempMailStore.js";
 import { searchVideos, XvError, type XvItem } from "./xvideos.js";
+import { textToSpeech, VoiceError } from "./voice.js";
 import { em } from "./lib/emoji.js";
 
 
@@ -914,6 +918,9 @@ const xvMode = new Map<number, MediaMode>();
 // Users who pressed the MP4 to MP3 button and now must send a file.
 const convWaiting = new Set<number>();
 
+// Users who pressed the text to voice button and now must send words.
+const voiceWaiting = new Set<number>();
+
 // The last link each user sent, so the audio button knows which file to grab.
 const dlCache = new Map<number, { result: MediaResult; source: string; at: number }>();
 const DL_TTL_MS = 15 * 60 * 1000;
@@ -1166,6 +1173,44 @@ bot.callbackQuery("menu:conv", async (ctx) => {
   convWaiting.add(ctx.from.id);
   await ctx.answerCallbackQuery({ text: `🎬 ${t("Send a video file")}` });
   await showCard(ctx, converterHtml(), converterKeyboard());
+});
+
+// ---------------------------------------------------------------------------
+// Text to voice
+// ---------------------------------------------------------------------------
+
+async function runVoice(ctx: Context, text: string): Promise<void> {
+  const clean = text.trim();
+  if (!clean || isLink(clean)) {
+    await sendCard(ctx, voiceHtml(), voiceKeyboard());
+    return;
+  }
+  const notice = await ctx.reply(quote(`🗣 ${t("Making the voice")}…`), { parse_mode: "HTML" });
+  try {
+    const { mp3, engine, chars } = await textToSpeech(clean);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await ctx.replyWithVoice(new InputFile(mp3, fileName("voice", "mp3")));
+    await sendCard(
+      ctx,
+      voiceDoneHtml(clean, engine === "free" ? t("free voice") : "ElevenLabs", chars),
+      voiceKeyboard(),
+    );
+  } catch (error) {
+    const message = error instanceof VoiceError ? error.message : String(error);
+    console.warn("Voice failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not make the voice")}: ${escapeHtml(clip(message, 160))}`),
+      voiceKeyboard(),
+    );
+  }
+}
+
+bot.callbackQuery("menu:voice", async (ctx) => {
+  voiceWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🗣 ${t("Send the words")}` });
+  await showCard(ctx, voiceHtml(), voiceKeyboard());
 });
 
 bot.on("message:video", async (ctx) => {
@@ -1453,6 +1498,12 @@ bot.on("message:text", async (ctx) => {
   // After the XVideos button, the next message is a search name.
   if (from && !text.startsWith("/") && xvWaiting.delete(from.id)) {
     await runXvSearch(ctx, text);
+    return;
+  }
+
+  // After the voice button, the next message is the words to speak.
+  if (from && !text.startsWith("/") && voiceWaiting.delete(from.id)) {
+    await runVoice(ctx, text);
     return;
   }
 

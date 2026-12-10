@@ -26,3 +26,6 @@ services:
       # The free plan has 512 MB of memory: keep one download under 120 MB.
       - key: SPLIT_MAX_MB
         value: "120"
+      # Optional fallback voice. The free engine is tried first.
+      - key: ELEVENLABS_API_KEY
+        sync: false
