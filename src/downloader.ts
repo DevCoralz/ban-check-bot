@@ -560,6 +560,57 @@ async function resolveTikTok(url: string): Promise<MediaResult> {
 }
 
 // ---------------------------------------------------------------------------
+// YouTube through the OmegaTech API
+// ---------------------------------------------------------------------------
+
+interface OmegaYtBody {
+  success?: boolean;
+  error?: string;
+  data?: {
+    title?: string;
+    author?: string | null;
+    duration?: string;
+    durationSeconds?: number;
+    thumbnail?: string | null;
+    downloadUrl?: string;
+    mimeType?: string;
+  };
+}
+
+/**
+ * YouTube refuses this server, but the OmegaTech API resolves the file from
+ * its own system, so this engine is tried first for a YouTube link.
+ */
+async function resolveYouTubeOmega(url: string, quality = "480p"): Promise<MediaResult | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 90_000);
+  try {
+    const response = await fetch(
+      "https://api.omegatech.app/api/download/yt-dl?action=download" +
+        `&quality=${quality}&url=${encodeURIComponent(url)}`,
+      { signal: controller.signal, headers: { accept: "application/json" } },
+    );
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as OmegaYtBody;
+    const data = body.data;
+    if (!body.success || !data?.downloadUrl) return undefined;
+    return {
+      platform: "YouTube",
+      title: (data.title ?? "YouTube video").trim(),
+      author: (data.author ?? "").trim(),
+      thumbnail: data.thumbnail ?? "",
+      duration: Math.round(data.durationSeconds ?? 0),
+      items: [{ kind: "video", url: data.downloadUrl, ext: "mp4" }],
+      engine: "omegatech",
+    };
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // cobalt (public instances)
 // ---------------------------------------------------------------------------
 
@@ -742,9 +793,13 @@ export async function resolve(url: string): Promise<MediaResult> {
     }
   }
 
-  // A hosted cobalt instance merges video and audio for YouTube, which a
-  // server without ffmpeg cannot do here.
   if (platform === "youtube") {
+    // The OmegaTech API does the YouTube lookup on its own servers.
+    const omega = await resolveYouTubeOmega(url);
+    if (omega) return omega;
+
+    // A hosted cobalt instance merges video and audio for YouTube, which a
+    // server without ffmpeg cannot do here.
     const cobalt = await tryCobalt(url);
     if (cobalt) return cobalt;
   }

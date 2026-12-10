@@ -55,8 +55,30 @@ import {
   videoHtml,
   videoKeyboard,
   creatorDoneKeyboard,
+  toolsHtml,
+  toolsKeyboard,
+  lyricsPromptHtml,
+  lyricsPromptKeyboard,
+  lyricsTitleHtml,
+  waPromptHtml,
+  waPromptKeyboard,
+  waCardHtml,
+  waCardKeyboard,
+  shotHtml,
+  shotKeyboard,
+  reactHtml,
+  reactKeyboard,
+  emojiOf,
   type CreatorView,
 } from "./menu.js";
+import {
+  findLyrics,
+  isChannelPost,
+  OmegaError,
+  reactToChannel,
+  websiteShot,
+  whatsappProfile,
+} from "./omega.js";
 import {
   CreatorError,
   generateImage,
@@ -956,6 +978,24 @@ function prefsOf(userId: number): VoiceSettings {
 const imgWaiting = new Set<number>();
 const vidWaiting = new Set<number>();
 
+// Users who pressed one of the free OmegaTech tools and now must send input.
+const lyricsWaiting = new Set<number>();
+const waWaiting = new Set<number>();
+const shotWaiting = new Set<number>();
+const reactWaiting = new Set<number>();
+
+// The screen size for a website picture, and the emojis for a reaction.
+const shotDevice = new Map<number, "desktop" | "mobile">();
+const reactEmojis = new Map<number, string[]>();
+
+function shotDeviceOf(userId: number): "desktop" | "mobile" {
+  return shotDevice.get(userId) ?? "desktop";
+}
+
+function reactEmojisOf(userId: number): string[] {
+  return reactEmojis.get(userId) ?? ["🔥"];
+}
+
 // The style and size each user picked for the image and video tools.
 const imgPrefs = new Map<number, CreatorView>();
 const vidPrefs = new Map<number, CreatorView>();
@@ -1221,6 +1261,224 @@ bot.callbackQuery("menu:conv", async (ctx) => {
 // ---------------------------------------------------------------------------
 // Text to voice
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// More tools (free OmegaTech API)
+// ---------------------------------------------------------------------------
+
+/** Split long words into messages Telegram accepts. */
+function splitText(text: string, limit = 3500): string[] {
+  const lines = text.split("\n");
+  const parts: string[] = [];
+  let current = "";
+  for (const line of lines) {
+    if (current.length + line.length + 1 > limit) {
+      if (current) parts.push(current);
+      if (line.length > limit) {
+        for (let index = 0; index < line.length; index += limit) {
+          parts.push(line.slice(index, index + limit));
+        }
+        current = "";
+        continue;
+      }
+      current = line;
+    } else {
+      current = current ? `${current}\n${line}` : line;
+    }
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
+async function runLyrics(ctx: Context, text: string): Promise<void> {
+  const query = text.trim();
+  if (!query || isLink(query)) {
+    await sendCard(ctx, lyricsPromptHtml(), lyricsPromptKeyboard());
+    return;
+  }
+  const notice = await ctx.reply(quote(`📜 ${t("Looking for the words")}…`), { parse_mode: "HTML" });
+  try {
+    const song = await findLyrics(query);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    for (const part of splitText(song.lyrics, 3500)) {
+      await ctx.reply(`<blockquote>${escapeHtml(part)}</blockquote>`, { parse_mode: "HTML" });
+    }
+    await sendCard(ctx, lyricsTitleHtml(song.title, song.artist), lyricsPromptKeyboard());
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("Lyrics failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not find the words")}: ${escapeHtml(clip(message, 140))}`),
+      lyricsPromptKeyboard(),
+    );
+  }
+}
+
+async function runWaProfile(ctx: Context, text: string): Promise<void> {
+  const raw = text.trim();
+  if (!raw || isLink(raw)) {
+    await sendCard(ctx, waPromptHtml(), waPromptKeyboard());
+    return;
+  }
+  const number = raw.replace(/[^\d]/g, "");
+  if (number.length < 7) {
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Send the number with the country code")}.\n<code>6281234567890</code>`),
+      waPromptKeyboard(),
+    );
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`📱 ${t("Reading the profile")}…`), { parse_mode: "HTML" });
+  try {
+    const profile = await whatsappProfile(number);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    const caption = waCardHtml(profile);
+    const photo = profile.photo ? await fetchThumb(profile.photo) : undefined;
+    if (photo) {
+      await dropLastCard(ctx);
+      const sent = await ctx.replyWithPhoto(new InputFile(photo, "profile.jpg"), {
+        caption,
+        parse_mode: "HTML",
+        reply_markup: waCardKeyboard(),
+      });
+      lastCard.set(sent.chat.id, sent.message_id);
+      return;
+    }
+    await sendCard(ctx, caption, waCardKeyboard());
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("WhatsApp profile failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not read that number")}: ${escapeHtml(clip(message, 140))}`),
+      waPromptKeyboard(),
+    );
+  }
+}
+
+async function runShot(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  const device = shotDeviceOf(userId);
+  const url = text.trim();
+  if (!isLink(url)) {
+    await sendCard(ctx, shotHtml(device), shotKeyboard(device));
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🌐 ${t("Taking the picture")}…`), { parse_mode: "HTML" });
+  try {
+    const png = await websiteShot(url, device);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await dropLastCard(ctx);
+    const sent = await ctx.replyWithPhoto(new InputFile(png, "website.png"), {
+      caption: shotHtml(device),
+      parse_mode: "HTML",
+      reply_markup: shotKeyboard(device),
+    });
+    lastCard.set(sent.chat.id, sent.message_id);
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("Screenshot failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not take the picture")}: ${escapeHtml(clip(message, 140))}`),
+      shotKeyboard(device),
+    );
+  }
+}
+
+async function runReact(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  const emojis = reactEmojisOf(userId);
+  const link = text.trim();
+  if (!isChannelPost(link)) {
+    await sendCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`💬 ${t("Sending the reaction")}…`), { parse_mode: "HTML" });
+  const sent = emojis.join(" ");
+  try {
+    const detail = await reactToChannel(link, emojis.join(","));
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(
+        `✅ <b>${t("Reaction sent")}</b>\n\n${t("Emojis")}: ${escapeHtml(sent)}\n<i>${escapeHtml(clip(detail, 120))}</i>`,
+      ),
+      reactKeyboard(emojis),
+    );
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("Reaction failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    const hint = /404|upstream|failed|not configured|ENOTFOUND/i.test(message)
+      ? `${t("The free reaction service is down right now. Try again later.")}`
+      : clip(message, 140);
+    await sendCard(ctx, quote(`✖ ${t("Could not send the reaction")}: ${escapeHtml(hint)}`), reactKeyboard(emojis));
+  }
+}
+
+bot.callbackQuery("menu:tools", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, toolsHtml(), toolsKeyboard());
+});
+
+bot.callbackQuery("tools:lyrics", async (ctx) => {
+  lyricsWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `📜 ${t("Send the song name")}` });
+  await showCard(ctx, lyricsPromptHtml(), lyricsPromptKeyboard());
+});
+
+bot.callbackQuery("tools:wa", async (ctx) => {
+  waWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `📱 ${t("Send the number")}` });
+  await showCard(ctx, waPromptHtml(), waPromptKeyboard());
+});
+
+bot.callbackQuery("tools:shot", async (ctx) => {
+  shotWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🌐 ${t("Send the website link")}` });
+  const device = shotDeviceOf(ctx.from.id);
+  await showCard(ctx, shotHtml(device), shotKeyboard(device));
+});
+
+bot.callbackQuery(/^shot:d:(desktop|mobile)$/, async (ctx) => {
+  const device = ctx.match[1] as "desktop" | "mobile";
+  shotDevice.set(ctx.from.id, device);
+  shotWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, shotHtml(device), shotKeyboard(device));
+});
+
+bot.callbackQuery("tools:react", async (ctx) => {
+  reactWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `💬 ${t("Send the channel post link")}` });
+  const emojis = reactEmojisOf(ctx.from.id);
+  await showCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
+});
+
+bot.callbackQuery(/^react:e:([a-z]+)$/, async (ctx) => {
+  const emoji = emojiOf(ctx.match[1] ?? "");
+  if (!emoji) {
+    await ctx.answerCallbackQuery();
+    return;
+  }
+  const current = reactEmojisOf(ctx.from.id);
+  const next = current.includes(emoji) ? current.filter((item) => item !== emoji) : [...current, emoji];
+  // At least one emoji must stay, or the post gets no reaction.
+  const emojis = next.length > 0 ? next : current;
+  reactEmojis.set(ctx.from.id, emojis);
+  reactWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
+});
 
 async function runVoice(ctx: Context, text: string): Promise<void> {
   const clean = text.trim();
@@ -1611,6 +1869,52 @@ bot.callbackQuery("dl:audio", async (ctx) => {
   }
 });
 
+bot.command("lyrics", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) lyricsWaiting.add(ctx.from.id);
+    await sendCard(ctx, lyricsPromptHtml(), lyricsPromptKeyboard());
+    return;
+  }
+  await runLyrics(ctx, payload);
+});
+
+bot.command(["wa", "waprofile"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) waWaiting.add(ctx.from.id);
+    await sendCard(ctx, waPromptHtml(), waPromptKeyboard());
+    return;
+  }
+  await runWaProfile(ctx, payload);
+});
+
+bot.command(["ss", "shot", "screenshot"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) shotWaiting.add(ctx.from.id);
+    const device = ctx.from ? shotDeviceOf(ctx.from.id) : "desktop";
+    await sendCard(ctx, shotHtml(device), shotKeyboard(device));
+    return;
+  }
+  await runShot(ctx, payload);
+});
+
+bot.command(["react", "reach"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) reactWaiting.add(ctx.from.id);
+    const emojis = ctx.from ? reactEmojisOf(ctx.from.id) : ["🔥"];
+    await sendCard(ctx, reactHtml(emojis), reactKeyboard(emojis));
+    return;
+  }
+  await runReact(ctx, payload);
+});
+
 bot.command("check", async (ctx) => {
   if (!(await guard(ctx))) return;
   const payload = ctx.match?.trim() ?? "";
@@ -1699,6 +2003,25 @@ bot.on("message:text", async (ctx) => {
   // After the video button, the next message is the clip description.
   if (from && !text.startsWith("/") && vidWaiting.delete(from.id)) {
     await runVideo(ctx, text);
+    return;
+  }
+
+  // After a tool button, the next message is its input.
+  if (from && !text.startsWith("/") && lyricsWaiting.delete(from.id)) {
+    await runLyrics(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && waWaiting.delete(from.id)) {
+    await runWaProfile(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && shotWaiting.delete(from.id)) {
+    await runShot(ctx, text);
+    return;
+  }
+  // A channel post link is a link, so this check comes before the downloader.
+  if (from && !text.startsWith("/") && reactWaiting.delete(from.id)) {
+    await runReact(ctx, text);
     return;
   }
 
@@ -1832,6 +2155,10 @@ await bot.api
     { command: "ff", description: "Free Fire player profile from a UID" },
     { command: "dl", description: "Download a video from a link" },
     { command: "xv", description: "Search XVideos by name" },
+    { command: "lyrics", description: "Find the words of a song" },
+    { command: "wa", description: "WhatsApp profile from a number" },
+    { command: "ss", description: "Picture of a website" },
+    { command: "react", description: "React to a WhatsApp channel post" },
     { command: "help", description: "How to use this bot" },
     { command: "check", description: "Alias for ? <numbers>" },
     { command: "broadcast", description: "Send a message to all users/chats" },

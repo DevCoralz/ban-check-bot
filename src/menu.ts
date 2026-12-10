@@ -39,7 +39,8 @@ export function menuKeyboard(): InlineKeyboard {
   button(keyboard, `🎬 ${t("MP4 to MP3")}`, "menu:conv", "danger").row();
   button(keyboard, `🗣 ${t("Text to voice")}`, "menu:voice", "primary").row();
   button(keyboard, `🖼 ${t("Image gen")}`, "menu:img", "success");
-  button(keyboard, `🎬 ${t("Video gen 20s")}`, "menu:vid", "danger");
+  button(keyboard, `🎬 ${t("Video gen 20s")}`, "menu:vid", "danger").row();
+  button(keyboard, `🛠 ${t("More tools")}`, "menu:tools", "primary");
   return keyboard;
 }
 
@@ -74,6 +75,9 @@ export function menuHtml(): string {
     "",
     `🎬 <b>${t("Video gen 20s")}</b>`,
     t("Describe a clip and get a 20 second video made of AI scenes."),
+    "",
+    `🛠 <b>${t("More tools")}</b>`,
+    t("Song lyrics, a WhatsApp profile, a website picture and WhatsApp channel reactions."),
     "",
     `<i>${t("Choose a tool below.")}</i>`,
   ].join("\n");
@@ -853,6 +857,179 @@ export function downloadDoneKeyboard(hasAudio: boolean, source: string): InlineK
   button(keyboard, `🔁 ${t("Another link")}`, "menu:dl", "primary");
   button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
   return keyboard;
+}
+
+// ---------------------------------------------------------------------------
+// More tools (free OmegaTech API)
+// ---------------------------------------------------------------------------
+
+export function toolsHtml(): string {
+  const inner = [
+    `<b>${t("More tools")}</b>`,
+    "",
+    `📜 <b>${t("Lyrics")}</b>`,
+    t("Send a song name and get its words."),
+    "",
+    `📱 <b>${t("WhatsApp profile")}</b>`,
+    t("Send a number and see the public WhatsApp name, about text and picture."),
+    "",
+    `🌐 <b>${t("Website picture")}</b>`,
+    t("Send a website link and get a picture of the page."),
+    "",
+    `💬 <b>${t("WhatsApp reactions")}</b>`,
+    t("Put emojis on a WhatsApp channel post."),
+    "",
+    `<i>${t("These tools are free and need no account.")}</i>`,
+  ].join("\n");
+
+  return [`🛠 <b>${t("More tools")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function toolsKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `📜 ${t("Lyrics")}`, "tools:lyrics", "primary");
+  button(keyboard, `📱 ${t("WhatsApp profile")}`, "tools:wa", "success").row();
+  button(keyboard, `🌐 ${t("Website picture")}`, "tools:shot", "danger");
+  button(keyboard, `💬 ${t("WhatsApp reactions")}`, "tools:react", "primary").row();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+/** One row of buttons that goes back to the tools card. */
+function toolsBack(keyboard: InlineKeyboard): InlineKeyboard {
+  button(keyboard, `🛠 ${t("More tools")}`, "menu:tools", "success");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+export function lyricsPromptHtml(): string {
+  const inner = [
+    `<b>${t("Lyrics")}</b>`,
+    "",
+    t("Send the song name. Add the artist for a better match."),
+    "<code>? Shape of You Ed Sheeran</code>",
+    "",
+    `<i>${t("The words come from a free lyrics service.")}</i>`,
+  ].join("\n");
+
+  return [`📜 <b>${t("Lyrics")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function lyricsPromptKeyboard(): InlineKeyboard {
+  return toolsBack(new InlineKeyboard());
+}
+
+/** The song title and artist, as a caption for the words. */
+export function lyricsTitleHtml(title: string, artist: string): string {
+  return [`📜 <b>${escapeHtml(short(title, 90))}</b>`, escapeHtml(short(artist, 90))]
+    .filter((line) => line.length > 0)
+    .join("\n");
+}
+
+export function waPromptHtml(): string {
+  const inner = [
+    `<b>${t("WhatsApp profile")}</b>`,
+    "",
+    t("Send the number with the country code. Only digits are needed."),
+    "<code>? 6281234567890</code>",
+    "",
+    `<i>${t("The bot shows only what WhatsApp makes public: name, about text and picture.")}</i>`,
+  ].join("\n");
+
+  return [`📱 <b>${t("WhatsApp profile")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function waPromptKeyboard(): InlineKeyboard {
+  return toolsBack(new InlineKeyboard());
+}
+
+export function waCardHtml(profile: { e164: string; name?: string; about?: string; publicProfile: boolean }): string {
+  const inner = [
+    `<b>${escapeHtml(profile.name ?? t("Private profile"))}</b>`,
+    `<code>${escapeHtml(profile.e164)}</code>`,
+    "",
+    profile.name ? `${t("Name")}: ${escapeHtml(short(profile.name, 60))}` : "",
+    profile.about ? `${t("About")}: ${escapeHtml(short(profile.about, 120))}` : "",
+    profile.publicProfile
+      ? `${t("Public profile")}: ✅`
+      : t("This number keeps its profile private."),
+    "",
+    `<i>${t("The picture of the profile is above, when WhatsApp shows one.")}</i>`,
+  ].filter((line) => line.length > 0);
+
+  return [`📱 <b>${t("WhatsApp profile")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
+}
+
+export function waCardKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another number")}`, "tools:wa", "success").row();
+  return toolsBack(keyboard);
+}
+
+export type ShotDevice = "desktop" | "mobile";
+
+const SHOT_LABEL: Record<ShotDevice, string> = { desktop: "Desktop", mobile: "Mobile" };
+
+export function shotHtml(device: ShotDevice): string {
+  const inner = [
+    `<b>${t("Website picture")}</b>`,
+    "",
+    t("Pick the screen size, then send the website link."),
+    `<code>? https://example.com</code>`,
+    "",
+    `${t("Screen")}: ${t(SHOT_LABEL[device])}`,
+  ].join("\n");
+
+  return [`🌐 <b>${t("Website picture")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function shotKeyboard(device: ShotDevice): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const mark = (on: boolean): string => (on ? "✅" : "▫️");
+  button(keyboard, `${mark(device === "desktop")} 🖥 ${t("Desktop")}`, "shot:d:desktop", "primary");
+  button(keyboard, `${mark(device === "mobile")} 📱 ${t("Mobile")}`, "shot:d:mobile", "success").row();
+  return toolsBack(keyboard);
+}
+
+/** The six emojis the reaction tool offers. */
+export const CHANNEL_EMOJIS: Array<[string, string]> = [
+  ["fire", "🔥"],
+  ["heart", "❤️"],
+  ["like", "👍"],
+  ["laugh", "😂"],
+  ["wow", "😮"],
+  ["party", "🎉"],
+];
+
+export function emojiOf(key: string): string | undefined {
+  return CHANNEL_EMOJIS.find(([name]) => name === key)?.[1];
+}
+
+export function reactHtml(emojis: string[]): string {
+  const inner = [
+    `<b>${t("WhatsApp reactions")}</b>`,
+    "",
+    t("Send the link of a WhatsApp channel post."),
+    "<code>? https://whatsapp.com/channel/CODE/123</code>",
+    "",
+    `${t("Your emojis")}: ${emojis.join(" ")}`,
+    "",
+    `<i>${t("Tap an emoji to add or remove it. The reaction goes to the post you send.")}</i>`,
+    `<i>${t("You need the channel post link, not only the channel link.")}</i>`,
+  ].join("\n");
+
+  return [`💬 <b>${t("WhatsApp reactions")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function reactKeyboard(emojis: string[]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  CHANNEL_EMOJIS.forEach(([key, emoji], index) => {
+    const mark = emojis.includes(emoji) ? "✅" : "▫️";
+    const colors: ButtonStyle[] = ["primary", "success", "danger"];
+    button(keyboard, `${mark} ${emoji}`, `react:e:${key}`, colors[index % 3]!);
+    if (index % 3 === 2) keyboard.row();
+  });
+  return toolsBack(keyboard);
 }
 
 // ---------------------------------------------------------------------------
