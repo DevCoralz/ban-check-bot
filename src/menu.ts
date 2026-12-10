@@ -40,7 +40,7 @@ export function menuKeyboard(): InlineKeyboard {
   button(keyboard, `🎬 ${t("MP4 to MP3")}`, "menu:conv", "danger").row();
   button(keyboard, `🗣 ${t("Text to voice")}`, "menu:voice", "primary").row();
   button(keyboard, `🖼 ${t("Image gen")}`, "menu:img", "success");
-  button(keyboard, `🎬 ${t("Video gen 20s")}`, "menu:vid", "danger").row();
+  button(keyboard, `🎬 ${t("Video gen")}`, "menu:vid", "danger").row();
   button(keyboard, `🛠 ${t("Dev tools")}`, "menu:dev", "primary");
   return keyboard;
 }
@@ -74,7 +74,7 @@ export function menuHtml(): string {
     `🖼 <b>${t("Image gen")}</b>`,
     t("Describe a picture and get it back in the style and size you pick."),
     "",
-    `🎬 <b>${t("Video gen 20s")}</b>`,
+    `🎬 <b>${t("Video gen")}</b>`,
     t("Describe a clip and get a 20 second video made of AI scenes."),
     "",
     `🛠 <b>${t("Dev tools")}</b>`,
@@ -707,7 +707,7 @@ export function imageKeyboard(view: CreatorView): InlineKeyboard {
 /** Ask for a clip description after the style and size are picked. */
 export function videoHtml(view: CreatorView): string {
   const inner = [
-    `<b>${t("Video gen 20s")}</b>`,
+    `<b>${t("Video gen")}</b>`,
     "",
     t("Pick a style and a size, then send the description of the clip."),
     "<code>? a motorbike riding through a desert at sunset</code>",
@@ -717,12 +717,12 @@ export function videoHtml(view: CreatorView): string {
     `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
     "",
     `<b>${t("How it is made")}</b>`,
-    t("The bot makes 4 AI clips with the OmegaTech service and joins them into about 20 seconds."),
+    t("The OmegaTech text to video service makes the clip in one go."),
     "",
-    `<i>${t("It takes about a minute. The clip has no sound.")}</i>`,
+    `<i>${t("It takes a few seconds. The clip has its own sound.")}</i>`,
   ].join("\n");
 
-  return [`🎬 <b>${t("Video gen 20s")}</b>`, "", quote(box(inner))].join("\n");
+  return [`🎬 <b>${t("Video gen")}</b>`, "", quote(box(inner))].join("\n");
 }
 
 export function videoKeyboard(view: CreatorView): InlineKeyboard {
@@ -748,18 +748,17 @@ export function imageDoneHtml(prompt: string, view: CreatorView, seed: number): 
 }
 
 /** Card shown after the video. */
-export function videoDoneHtml(prompt: string, view: CreatorView, scenes: number): string {
+export function videoDoneHtml(prompt: string, view: CreatorView): string {
   const inner = [
     `<b>${t("Video ready")}</b>`,
     "",
     `<blockquote>${escapeHtml(short(prompt, 200))}</blockquote>`,
     `${t("Style")}: ${t(STYLE_LABEL[view.style])}`,
     `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
-    `${t("Length")}: ${t("20 seconds")}`,
-    `${t("Scenes")}: ${scenes}`,
+    `${t("Made by")}: OmegaTech`,
   ].join("\n");
 
-  return [`🎬 <b>${t("Video gen 20s")}</b>`, "", quote(box(inner))].join("\n");
+  return [`🎬 <b>${t("Video gen")}</b>`, "", quote(box(inner))].join("\n");
 }
 
 /** Buttons that stay under a finished picture or video. */

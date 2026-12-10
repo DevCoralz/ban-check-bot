@@ -1559,11 +1559,11 @@ async function runVideo(ctx: Context, text: string): Promise<void> {
 
   const notice = await ctx.reply(quote(`🎬 ${t("Making the video")}…`), { parse_mode: "HTML" });
   try {
-    const { mp4, scenes } = await generateVideo(prompt, view);
+    const { mp4 } = await generateVideo(prompt, view);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await dropLastCard(ctx);
     const sent = await ctx.replyWithVideo(new InputFile(mp4, "video.mp4"), {
-      caption: videoDoneHtml(prompt, view, scenes),
+      caption: videoDoneHtml(prompt, view),
       parse_mode: "HTML",
       reply_markup: creatorDoneKeyboard("vid"),
       supports_streaming: true,

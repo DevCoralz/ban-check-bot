@@ -7,9 +7,8 @@
 //      picture every 45 seconds per server, so it fails under load.
 //   2. a0.dev, which answers every time but gives a smaller picture.
 //
-// The video is about 20 seconds long. It is made of four AI clips from the
-// OmegaTech text to video service, joined into one file. When that service is
-// down, one AI picture with five slow camera moves stands in.
+// The video comes from the OmegaTech text to video service in one request. It
+// keeps the sound that the service puts in the clip.
 
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync } from "node:fs";
@@ -25,12 +24,6 @@ export class CreatorError extends Error {}
 
 /** Longest prompt one request accepts. */
 export const PROMPT_MAX_CHARS = 400;
-
-/** The length of a generated video, in seconds. */
-export const VIDEO_SECONDS = 20;
-
-/** One camera move per this many seconds of video. */
-const SCENE_SECONDS = 4;
 
 export type ImageStyle = "photo" | "anime" | "3d" | "cyber" | "cartoon" | "painting";
 export type ImageRatio = "square" | "portrait" | "landscape";
@@ -280,203 +273,24 @@ export async function generateImage(
 }
 
 // ---------------------------------------------------------------------------
-// Video: four AI clips, about 20 seconds
+// Video: one clip from the OmegaTech text to video service
 // ---------------------------------------------------------------------------
 
-/** The camera moves. Each one lasts SCENE_SECONDS. */
-const MOVES: Array<{ zoom: string; x: string; y: string }> = [
-  { zoom: "min(1+0.25*on/96,1.25)", x: "iw/2-(iw/zoom/2)", y: "ih/2-(ih/zoom/2)" },
-  { zoom: "max(1.25-0.25*on/96,1)", x: "iw/2-(iw/zoom/2)", y: "ih/2-(ih/zoom/2)" },
-  { zoom: "1.2", x: "(iw-iw/zoom)*on/96", y: "ih/2-(ih/zoom/2)" },
-  { zoom: "1.2", x: "iw/2-(iw/zoom/2)", y: "(ih-ih/zoom)*(1-on/96)" },
-  { zoom: "min(1+0.15*on/96,1.15)", x: "(iw-iw/zoom)/2", y: "(ih-ih/zoom)/2" },
-];
-
-async function pictureToJpegFile(bytes: Buffer, dir: string): Promise<string> {
-  const file = join(dir, "scene.jpg");
-  await writeFile(file, bytes);
-  return file;
-}
-
-/** The stand-in video: one AI picture with slow camera moves. */
-async function localVideo(
-  binary: string,
-  clean: string,
-  settings: CreatorSettings,
-): Promise<{ mp4: Buffer; scenes: number }> {
-  const [width, height] = RATIO_SIZE[settings.ratio];
-  const seed = Math.floor(Math.random() * 1_000_000);
-
-  const dir = await mkdtemp(join(tmpdir(), "video-"));
-  try {
-    const picture = await makePicture(clean.slice(0, PROMPT_MAX_CHARS), settings, seed);
-    const source = await pictureToJpegFile(picture, dir);
-
-    const total = Math.ceil(VIDEO_SECONDS / SCENE_SECONDS);
-    const frames = SCENE_SECONDS * 24;
-    const clips: string[] = [];
-
-    for (let index = 0; index < total; index += 1) {
-      const move = MOVES[index % MOVES.length]!;
-      const out = join(dir, `clip${index}.mp4`);
-      // A little larger than the target keeps the zoom smooth without using
-      // too much memory on a small server.
-      const bigWidth = Math.round(width * 1.6);
-      const bigHeight = Math.round(height * 1.6);
-      const filter =
-        `scale=${bigWidth}:${bigHeight}:force_original_aspect_ratio=increase,` +
-        `crop=${bigWidth}:${bigHeight},` +
-        `zoompan=z='${move.zoom}':x='${move.x}':y='${move.y}':` +
-        `d=${frames}:s=${width}x${height}:fps=24,format=yuv420p`;
-      await exec(
-        binary,
-        [
-          "-hide_banner",
-          "-loglevel",
-          "error",
-          "-y",
-          "-loop",
-          "1",
-          "-i",
-          source,
-          "-vf",
-          filter,
-          "-t",
-          String(SCENE_SECONDS),
-          "-c:v",
-          "libx264",
-          "-preset",
-          "veryfast",
-          "-crf",
-          "26",
-          out,
-        ],
-        { timeout: 200_000, maxBuffer: 8 * 1024 * 1024 },
-      );
-      clips.push(out);
-    }
-
-    const list = join(dir, "list.txt");
-    await writeFile(list, clips.map((file) => `file '${file}'`).join("\n"));
-    const output = join(dir, "video.mp4");
-    await exec(
-      binary,
-      ["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", output],
-      { timeout: 200_000, maxBuffer: 8 * 1024 * 1024 },
-    );
-
-    const mp4 = await readFile(output);
-    if (mp4.length === 0) throw new CreatorError("The video came out empty.");
-    return { mp4, scenes: clips.length };
-  } catch (error) {
-    if (error instanceof CreatorError) throw error;
-    console.warn("Video build failed:", String(error).slice(0, 300));
-    throw new CreatorError("Could not make the video. Try again.");
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Video made by the OmegaTech text to video service
-// ---------------------------------------------------------------------------
-
-/** How many AI clips make one video. Each clip is about 5 seconds. */
-const VIDEO_CLIPS = 4;
-
-/** Give every clip the same size and frame rate, then join them. */
-async function joinClips(
-  binary: string,
-  buffers: Buffer[],
-  settings: CreatorSettings,
-  dir: string,
-): Promise<Buffer> {
-  const [width, height] = RATIO_SIZE[settings.ratio];
-  const filter =
-    `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
-    `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=24,format=yuv420p`;
-  const files: string[] = [];
-
-  for (let index = 0; index < buffers.length; index += 1) {
-    const input = join(dir, `raw${index}.mp4`);
-    await writeFile(input, buffers[index]!);
-    const out = join(dir, `part${index}.mp4`);
-    await exec(
-      binary,
-      [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        input,
-        "-an",
-        "-vf",
-        filter,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "25",
-        out,
-      ],
-      { timeout: 200_000, maxBuffer: 8 * 1024 * 1024 },
-    );
-    files.push(out);
-  }
-
-  const list = join(dir, "list.txt");
-  await writeFile(list, files.map((file) => `file '${file}'`).join("\n"));
-  const output = join(dir, "final.mp4");
-  await exec(
-    binary,
-    ["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", output],
-    { timeout: 200_000, maxBuffer: 8 * 1024 * 1024 },
-  );
-
-  const mp4 = await readFile(output);
-  if (mp4.length === 0) throw new CreatorError("The video came out empty.");
-  return mp4;
-}
-
-/**
- * Make the video. Four AI clips come from the OmegaTech service and are joined
- * into one file. When that service gives no clip, a picture with slow camera
- * moves stands in.
- */
+/** Make one video with the OmegaTech text to video service. */
 export async function generateVideo(
   prompt: string,
   settings: CreatorSettings,
-): Promise<{ mp4: Buffer; scenes: number }> {
+): Promise<{ mp4: Buffer }> {
   const clean = prompt.replace(/\s+/g, " ").trim();
   if (!clean) throw new CreatorError("Send a description of the video.");
 
-  const binary = findFfmpeg();
-  if (!binary) throw new CreatorError("The video maker is not installed on this server.");
-
-  const text = clean.slice(0, PROMPT_MAX_CHARS);
-  const styleText = buildPrompt(text, settings.style);
-  const dir = await mkdtemp(join(tmpdir(), "video-"));
+  const text = buildPrompt(clean, settings.style).slice(0, PROMPT_MAX_CHARS);
   try {
-    const buffers: Buffer[] = [];
-    for (let index = 0; index < VIDEO_CLIPS; index += 1) {
-      try {
-        buffers.push(await omegaVideo(styleText, settings.ratio));
-      } catch (error) {
-        console.warn("OmegaTech clip failed:", String(error).slice(0, 160));
-      }
-    }
-    if (buffers.length >= 2) {
-      const mp4 = await joinClips(binary, buffers, settings, dir);
-      return { mp4, scenes: buffers.length };
-    }
-    console.warn("OmegaTech video gave too few clips, using the picture video.");
+    const mp4 = await omegaVideo(text, settings.ratio);
+    if (mp4.length === 0) throw new CreatorError("The video came out empty.");
+    return { mp4 };
   } catch (error) {
-    console.warn("Video join failed:", String(error).slice(0, 300));
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    console.warn("Video gen failed:", String(error).slice(0, 200));
+    throw new CreatorError("The video service did not answer. Try again.");
   }
-
-  return await localVideo(binary, text, settings);
 }
