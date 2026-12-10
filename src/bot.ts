@@ -1639,7 +1639,10 @@ async function onStart(me: { username?: string }): Promise<void> {
 // Webhook mode (for a hosted deploy such as Render): set WEBHOOK_URL, or let
 // Render's RENDER_EXTERNAL_URL stand in. Without one, the bot long-polls.
 const publicUrl = (process.env.WEBHOOK_URL ?? process.env.RENDER_EXTERNAL_URL)?.trim();
-const webhookSecret = process.env.WEBHOOK_SECRET?.trim() || undefined;
+// Telegram only accepts A-Z, a-z, 0-9, _ and - in the secret token, but a
+// generated host value (Render's generateValue) can contain "+", "/" or "=".
+const webhookSecret =
+  process.env.WEBHOOK_SECRET?.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 256) || undefined;
 
 if (publicUrl) {
   const port = Number(process.env.PORT ?? 8080);
