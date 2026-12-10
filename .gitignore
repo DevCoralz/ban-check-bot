@@ -1,4 +1,5 @@
 node_modules/
+.venv/
 .env
 .env.*
 !.env.example
@@ -12,3 +13,4 @@ data/*.db-*
 node_modules
 .secrets/
 incoming/
+data/ff-guests.json

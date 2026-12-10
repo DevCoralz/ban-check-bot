@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "dotenv": "^16.4.5",
+    "ffapis": "^3.0.1",
     "grammy": "^1.30.0"
   },
   "devDependencies": {

@@ -23,3 +23,6 @@ services:
         value: f98e363b27a3d0efd01cb0a7816deea6
       - key: GITHUB_TOKEN
         sync: false
+      # The free plan has 512 MB of memory: keep one download under 120 MB.
+      - key: SPLIT_MAX_MB
+        value: "120"

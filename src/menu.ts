@@ -1,0 +1,717 @@
+// The bot's main menu and the temporary mail screens, in the same card style
+// as the ban check results. Inline buttons use the only three colours Telegram
+// accepts: "primary" (blue), "success" (green) and "danger" (red).
+import { InlineKeyboard } from "grammy";
+import type { InboxMessage } from "./emailnator.js";
+import type { Track } from "./appleMusic.js";
+import type { FreeFireProfile } from "./freeFire.js";
+import type { XvItem } from "./xvideos.js";
+import type { MediaMode } from "./downloader.js";
+import type { LikeSummary } from "./freeFireLikes.js";
+import type { MailAccount, MailPrefs } from "./tempMailStore.js";
+import { box, escapeHtml, quote, tinyCaps as t } from "./lib/tinycaps.js";
+import { em } from "./lib/emoji.js";
+
+export type ButtonStyle = "primary" | "success" | "danger";
+
+function button(
+  keyboard: InlineKeyboard,
+  text: string,
+  data: string,
+  style: ButtonStyle,
+): InlineKeyboard {
+  // grammY's button type does not know `style` yet; Telegram accepts it.
+  const value = { text, callback_data: data, style };
+  keyboard.add(value as unknown as Parameters<InlineKeyboard["add"]>[0]);
+  return keyboard;
+}
+
+export function menuKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔎 ${t("Check number")}`, "menu:check", "primary").row();
+  button(keyboard, `📬 ${t("Gmail generator")}`, "menu:mail", "success").row();
+  button(keyboard, `🎵 ${t("Music")}`, "menu:music", "danger").row();
+  button(keyboard, `🎮 ${t("Free Fire")}`, "menu:ff", "primary");
+  button(keyboard, `📥 ${t("Downloader")}`, "menu:dl", "success").row();
+  button(keyboard, `🎬 ${t("MP4 to MP3")}`, "menu:conv", "danger");
+  return keyboard;
+}
+
+export function menuHtml(): string {
+  const inner = [
+    `<b>${t("What this bot does")}</b>`,
+    "",
+    `${em("search")} <b>${t("Ban check")}</b>`,
+    t("Check if a phone number is banned on WhatsApp."),
+    "<code>? +27212345678</code>",
+    "",
+    `${em("mail")} <b>${t("Free Gmail")}</b>`,
+    t("Get free unlimited Gmail addresses and read the inbox. Each address lives 24 hours."),
+    "",
+    `🎵 <b>${t("Music")}</b>`,
+    t("Search Apple Music and download a song as an audio file."),
+    "",
+    `🎮 <b>${t("Free Fire")}</b>`,
+    t("Look up a player profile from a UID."),
+    "",
+    `📥 <b>${t("Downloader")}</b>`,
+    t("Save videos, images and audio from TikTok, Instagram, Facebook, YouTube and more."),
+    "",
+    `🎬 <b>${t("MP4 to MP3")}</b>`,
+    t("Turn a video file into an MP3 audio file."),
+    "",
+    `<i>${t("Choose a tool below.")}</i>`,
+  ].join("\n");
+
+  return [`${em("sparkle")} <b>${t("Welcome")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+function leftText(account: MailAccount, minutesLeft: number): string {
+  const hours = Math.floor(minutesLeft / 60);
+  const minutes = minutesLeft % 60;
+  if (hours <= 0) return `${minutes} ${t("min")}`;
+  return `${hours} ${t("h")} ${minutes} ${t("min")}`;
+}
+
+function optionList(prefs: MailPrefs): string {
+  const list = [
+    prefs.plus ? "+ɢᴍᴀɪʟ" : "",
+    prefs.dot ? ".ɢᴍᴀɪʟ" : "",
+    prefs.googlemail ? "ɢᴏᴏɢʟᴇᴍᴀɪʟ.ᴄᴏᴍ" : "",
+    prefs.custom ? t("custom domain") : "",
+  ].filter((value) => value.length > 0);
+  return list.length > 0 ? list.join(" · ") : t("plain gmail.com");
+}
+
+export function mailPanelHtml(
+  prefs: MailPrefs,
+  account: MailAccount | undefined,
+  minutesLeft: number,
+): string {
+  const inner = account
+    ? [
+        `<b>${t("Your address")}</b>`,
+        `<code>${escapeHtml(account.display)}</code>`,
+        `<i>${t("Tap the address to copy it.")}</i>`,
+        "",
+        `${em("time")} <b>${t("Time left")}</b>`,
+        leftText(account, minutesLeft),
+        "",
+        `<b>${t("Options")}</b>`,
+        optionList(prefs),
+        "",
+        `<i>${t("You can read the inbox of this address only. A new address replaces it, and the old inbox is gone.")}</i>`,
+      ].join("\n")
+    : [
+        `<b>${t("No address yet")}</b>`,
+        "",
+        t("Tap the button below to get your free address."),
+        "",
+        `<b>${t("Options")}</b>`,
+        optionList(prefs),
+        "",
+        `<i>${t("Every address lasts 24 hours. The inbox belongs to one address at a time.")}</i>`,
+      ].join("\n");
+
+  return [`${em("mail")} <b>${t("Free Gmail")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function mailKeyboard(prefs: MailPrefs, hasMail: boolean): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `➕ ${t("New address")}`, "mail:new", "primary").row();
+  if (hasMail) {
+    button(keyboard, `📥 ${t("Inbox")}`, "mail:inbox", "success").row();
+  }
+  const mark = (on: boolean): string => (on ? "✅" : "▫️");
+  button(keyboard, `${mark(prefs.plus)} +ɢᴍᴀɪʟ`, "mail:opt:plus", prefs.plus ? "success" : "danger");
+  button(keyboard, `${mark(prefs.dot)} .ɢᴍᴀɪʟ`, "mail:opt:dot", prefs.dot ? "success" : "danger").row();
+  button(
+    keyboard,
+    `${mark(prefs.googlemail)} ɢᴏᴏɢʟᴇᴍᴀɪʟ`,
+    "mail:opt:googlemail",
+    prefs.googlemail ? "success" : "danger",
+  );
+  button(
+    keyboard,
+    `${mark(prefs.custom)} ${t("domain")}`,
+    "mail:opt:custom",
+    prefs.custom ? "success" : "danger",
+  ).row();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+export function inboxHtml(account: MailAccount, messages: InboxMessage[]): string {
+  if (messages.length === 0) {
+    const inner = [
+      `<code>${escapeHtml(account.display)}</code>`,
+      `<i>${t("Tap the address to copy it.")}</i>`,
+      "",
+      t("The inbox is empty."),
+      "",
+      `<i>${t("Tap the inbox button again to refresh.")}</i>`,
+    ].join("\n");
+    return [`${em("inbox")} <b>${t("Inbox")}</b>`, "", quote(box(inner))].join("\n");
+  }
+
+  const lines = messages.slice(0, 10).map((message, index) => {
+    const subject = message.subject.trim() || t("no subject");
+    const sender = message.from.trim() || t("unknown sender");
+    const when = message.time.trim() ? ` · ${message.time.trim()}` : "";
+    return `${index + 1}. <b>${escapeHtml(subject)}</b>\n   ${escapeHtml(sender)}${escapeHtml(when)}`;
+  });
+
+  const inner = [
+    `<code>${escapeHtml(account.display)}</code>`,
+    `<i>${t("Tap the address to copy it.")}</i>`,
+    "",
+    ...lines,
+  ].join("\n");
+  return [
+    `${em("inbox")} <b>${t("Inbox")}</b> (${messages.length})`,
+    "",
+    quote(box(inner)),
+    "",
+    `<i>${t("Tap a message below to read it.")}</i>`,
+  ].join("\n");
+}
+
+/** Back to the inbox and the menu from a single opened message. */
+export function readKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${t("Inbox")}`, "mail:inbox", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+// ---------------------------------------------------------------------------
+// Free Fire
+// ---------------------------------------------------------------------------
+
+/** Ask the user for a player UID. */
+export function ffPromptHtml(): string {
+  const inner = [
+    `<b>${t("Free Fire profile")}</b>`,
+    "",
+    t("Send the player UID in a message. Numbers only."),
+    "<code>? 228159683</code>",
+    "",
+    `<i>${t("The bot finds the region itself. The UID is in the player profile in the game.")}</i>`,
+  ].join("\n");
+
+  return [`🎮 <b>${t("Free Fire")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function ffPromptKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+/** The profile card. It becomes the caption of the profile image. */
+export function ffProfileHtml(profile: FreeFireProfile): string {
+  const line = (label: string, value: string): string =>
+    value ? `<b>${t(label)}</b>: ${escapeHtml(short(value, 60))}` : "";
+
+  const lines = [
+    `<b>${escapeHtml(short(profile.nickname, 40))}</b>`,
+    `<code>${escapeHtml(profile.uid)}</code>`,
+    "",
+    line("Level", profile.level ? String(profile.level) : ""),
+    line("Region", profile.region),
+    line("BR rank", profile.rank + (profile.rankPoints ? ` · ${profile.rankPoints}` : "")),
+    line("CS rank", profile.csRank + (profile.csRankPoints ? ` · ${profile.csRankPoints}` : "")),
+    line("Best BR rank", profile.maxRank),
+    profile.guild
+      ? line("Guild", `${profile.guild.name} · ${profile.guild.members}/${profile.guild.capacity}`)
+      : "",
+    profile.elitePass ? `${t("Elite Pass")}: ✅` : "",
+    line("Likes", profile.liked),
+    line("Last login", profile.lastLogin),
+    line("Account made", profile.created),
+  ].filter((item) => item.length > 0);
+
+  return [`🎮 <b>${t("Free Fire profile")}</b>`, "", quote(box(lines.join("\n")))].join("\n");
+}
+
+export function ffProfileKeyboard(uid: string, likes = false): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  // The likes button appears only when we hold guest accounts for the region.
+  if (likes) button(keyboard, `❤️ ${t("Send likes")}`, `ff:like:${uid}`, "danger").row();
+  button(keyboard, `🔍 ${t("Another UID")}`, "menu:ff", "success");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+/** The result of a like request. */
+export function ffLikeHtml(profile: FreeFireProfile, summary: LikeSummary): string {
+  const lines = [
+    `<b>${escapeHtml(short(profile.nickname || "Player", 40))}</b>`,
+    `<code>${escapeHtml(profile.uid)}</code>`,
+    profile.region ? `${t("Region")}: ${escapeHtml(profile.region)}` : "",
+    "",
+    `${t("Likes sent")}: <b>${summary.sent}</b>`,
+    summary.failed > 0 ? `${t("Failed")}: <b>${summary.failed}</b>` : "",
+    "",
+    `<i>${t("One account can get 100 likes a day. Try again tomorrow.")}</i>`,
+  ].filter((line) => line.length > 0);
+
+  return [`❤️ <b>${t("Likes sent")}</b>`, "", quote(box(lines.join("\n")))].join("\n");
+}
+
+export function ffLikeKeyboard(uid: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🎮 ${t("Open the profile")}`, `ff:profile:${uid}`, "success").row();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+// ---------------------------------------------------------------------------
+// Downloader
+// ---------------------------------------------------------------------------
+
+/** One platform the user can pick in the downloader menu. */
+export interface DlSite {
+  key: string;
+  label: string;
+  example: string;
+  note: string;
+}
+
+export const DL_SITES: DlSite[] = [
+  {
+    key: "tiktok",
+    label: "TikTok",
+    example: "https://vm.tiktok.com/ZMabc123/",
+    note: t("No watermark. Video, slideshow or audio."),
+  },
+  {
+    key: "instagram",
+    label: "Instagram",
+    example: "https://www.instagram.com/reel/ABC123/",
+    note: t("No watermark. Reels, posts and photos."),
+  },
+  {
+    key: "facebook",
+    label: "Facebook",
+    example: "https://www.facebook.com/watch/?v=1234567890",
+    note: t("Public videos only."),
+  },
+  {
+    key: "youtube",
+    label: "YouTube",
+    example: "https://youtu.be/ABC123",
+    note: t("Shorts and normal videos. A long video is cut into parts."),
+  },
+  {
+    key: "twitter",
+    label: "X (Twitter)",
+    example: "https://x.com/user/status/1234567890",
+    note: t("Video posts."),
+  },
+  {
+    key: "reddit",
+    label: "Reddit",
+    example: "https://www.reddit.com/r/videos/comments/abc123/",
+    note: t("Video posts with sound."),
+  },
+  {
+    key: "xvideos",
+    label: "XVideos",
+    example: "? tokyo",
+    note: t("Send a name to search, or a video link."),
+  },
+  {
+    key: "xnxx",
+    label: "XNXX",
+    example: "https://www.xnxx.com/video-abc123/",
+    note: t("Public videos."),
+  },
+  {
+    key: "pornhub",
+    label: "Pornhub",
+    example: "https://www.pornhub.com/view_video.php?viewkey=abc123",
+    note: t("Public videos."),
+  },
+  {
+    key: "other",
+    label: "Other sites",
+    example: "https://vimeo.com/123456789",
+    note: t("Vimeo, Dailymotion, Twitch, Pinterest, Snapchat, Bilibili, VK and more than 1000 other sites."),
+  },
+];
+
+export function dlSite(key: string): DlSite | undefined {
+  return DL_SITES.find((site) => site.key === key);
+}
+
+/** The main downloader card: pick a platform first. */
+export function downloaderHtml(): string {
+  const inner = [
+    `<b>${t("Save a video")}</b>`,
+    "",
+    t("Choose a platform below, then send the link of the post."),
+    t("You can also send any link right away without choosing."),
+    "",
+    `🔞 <b>${t("XVideos search")}</b>`,
+    t("Send a name and choose from the results, 10 at a time."),
+    "",
+    `<i>${t("TikTok, Instagram and Facebook come without a watermark.")}</i>`,
+    `<i>${t("A file above 48 MB is cut into parts and sent in parts.")}</i>`,
+    `<i>${t("Private posts need a login, so they do not work.")}</i>`,
+  ].join("\n");
+
+  return [`📥 <b>${t("Downloader")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function downloaderKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const rows: Array<Array<[string, string, ButtonStyle]>> = [
+    [
+      ["🎵", "tiktok", "primary"],
+      ["📸", "instagram", "success"],
+    ],
+    [
+      ["📘", "facebook", "primary"],
+      ["▶️", "youtube", "danger"],
+    ],
+    [
+      ["✖️", "twitter", "primary"],
+      ["👽", "reddit", "success"],
+    ],
+    [
+      ["🔞", "xvideos", "danger"],
+      ["🔞", "xnxx", "danger"],
+    ],
+    [
+      ["🔞", "pornhub", "danger"],
+      ["🌐", "other", "success"],
+    ],
+  ];
+  for (const row of rows) {
+    for (const [icon, key, style] of row) {
+      const site = dlSite(key);
+      if (!site) continue;
+      button(keyboard, `${icon} ${t(site.label)}`, `dl:site:${key}`, style);
+    }
+    keyboard.row();
+  }
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+const MODE_LABEL: Record<MediaMode, string> = {
+  video: t("Video"),
+  audio: t("Audio"),
+  image: t("Image"),
+};
+
+const MODE_ICON: Record<MediaMode, string> = { video: "🎬", audio: "🎵", image: "🖼" };
+
+/** What each platform can give back. */
+const SITE_MODES: Record<string, MediaMode[]> = {
+  tiktok: ["video", "audio", "image"],
+  instagram: ["video", "audio", "image"],
+  facebook: ["video", "audio"],
+  youtube: ["video", "audio"],
+  twitter: ["video", "audio", "image"],
+  reddit: ["video", "audio", "image"],
+  xvideos: ["video", "audio"],
+  xnxx: ["video"],
+  pornhub: ["video"],
+  other: ["video", "audio", "image"],
+};
+
+export function dlSiteModes(key: string): MediaMode[] {
+  return SITE_MODES[key] ?? ["video"];
+}
+
+/** The card for one chosen platform: choose video, audio or image. */
+export function dlSiteHtml(key: string): string {
+  const site = dlSite(key);
+  if (!site) return downloaderHtml();
+  const modes = dlSiteModes(key).map((mode) => MODE_LABEL[mode]).join(" · ");
+  const inner = [
+    `<b>${t(site.label)}</b>`,
+    "",
+    `${t("This platform gives")}: ${modes}`,
+    site.note,
+    "",
+    `<b>${t("Choose what you want")}</b>`,
+    t("Then send the link of the post."),
+    "",
+    `<i>${t("A file above 48 MB is cut into parts and sent in parts.")}</i>`,
+  ].join("\n");
+
+  return [`📥 <b>${t("Downloader")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function dlSiteKeyboard(key: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const styles: ButtonStyle[] = ["primary", "success", "danger"];
+  for (const mode of dlSiteModes(key)) {
+    const index = dlSiteModes(key).indexOf(mode);
+    button(
+      keyboard,
+      `${MODE_ICON[mode]} ${MODE_LABEL[mode]}`,
+      `dl:m:${key}:${mode}`,
+      styles[index % styles.length]!,
+    ).row();
+  }
+  button(keyboard, `🔁 ${t("All platforms")}`, "menu:dl", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+/** After a mode is picked: send the link (or a song name for audio). */
+export function dlModeHtml(key: string, mode: MediaMode): string {
+  const site = dlSite(key);
+  const name = site?.label ?? t("Link");
+  const lines = [
+    `<b>${name} · ${MODE_LABEL[mode]}</b>`,
+    "",
+    mode === "audio" && (key === "youtube" || key === "other")
+      ? t("Send the link, or send a song name.")
+      : t("Send the link of the post in a message."),
+    `<code>? ${site?.example ?? "https://"}</code>`,
+    "",
+    mode === "audio" ? t("You get an MP3 audio file.") : "",
+    mode === "image" ? t("You get the photos of the post.") : "",
+    mode === "video" ? t("You get the video file.") : "",
+    "",
+    key === "xvideos" ? `<i>${t("You can also send a name to search.")}</i>` : "",
+    `<i>${t("A file above 48 MB is cut into parts and sent in parts.")}</i>`,
+  ].filter((line) => line.length > 0);
+
+  return [`📥 <b>${t("Downloader")}</b>`, "", quote(box(lines.join("\n")))].join("\n");
+}
+
+export function dlModeKeyboard(key: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${dlSite(key)?.label ?? t("Back")}`, `dl:site:${key}`, "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+// ---------------------------------------------------------------------------
+// MP4 to MP3 converter
+// ---------------------------------------------------------------------------
+
+/** Ask the user to send a video file. */
+export function converterHtml(): string {
+  const inner = [
+    `<b>${t("MP4 to MP3")}</b>`,
+    "",
+    t("Send a video file in a message. The bot sends back the MP3 of its sound."),
+    "",
+    `<b>${t("Works with")}</b>`,
+    "MP4 · MOV · MKV · WEBM · M4A",
+    "",
+    `<i>${t("Telegram lets a bot download a file up to 20 MB.")}</i>`,
+    `<i>${t("The sound comes out as a 192 kbps MP3.")}</i>`,
+  ].join("\n");
+
+  return [`🎬 <b>${t("MP4 to MP3")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function converterKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another file")}`, "menu:conv", "success");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+/** Ask for a name to search on XVideos. */
+export function xvPromptHtml(): string {
+  const inner = [
+    `<b>${t("Search XVideos")}</b>`,
+    "",
+    t("Send a name or a few words in a message."),
+    "<code>? tokyo</code>",
+    "",
+    `<i>${t("You get 10 results at a time. Tap Next for the next 10. Tap one to download it.")}</i>`,
+    `<i>${t("You can also send a full video link.")}</i>`,
+  ].join("\n");
+
+  return [`🔞 <b>${t("XVideos")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function xvPromptKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${t("Back")}`, "menu:dl", "primary");
+  return keyboard;
+}
+
+/** The search list. `items` is the 10 results on this page. */
+export function xvResultsHtml(query: string, items: XvItem[], page: number): string {
+  const lines = items.map((item, index) => {
+    const facts = [item.quality, item.duration].filter((value) => value.length > 0).join(" · ");
+    const head = `${page * 10 + index + 1}. <b>${escapeHtml(short(item.title, 55))}</b>`;
+    return facts ? `${head}\n   <i>${escapeHtml(facts)}</i>` : head;
+  });
+
+  const inner = [
+    `<b>${t("Results for")}</b>`,
+    escapeHtml(short(query, 60)),
+    `${t("Page")} ${page + 1}`,
+    "",
+    ...lines,
+  ].join("\n");
+
+  return [`🔞 <b>${t("XVideos")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+/** `start` is the index of the first button in the full result list. */
+export function xvResultsKeyboard(
+  items: XvItem[],
+  start: number,
+  hasPrev: boolean,
+  hasNext: boolean,
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  items.forEach((item, index) => {
+    button(
+      keyboard,
+      `⬇️ ${start + index + 1}. ${short(item.title, 40)}`.slice(0, 64),
+      `xv:dl:${start + index}`,
+      "primary",
+    ).row();
+  });
+  if (hasPrev) button(keyboard, `⬅️ ${t("Back")}`, `xv:page:${start / 10 - 1}`, "success");
+  if (hasNext) button(keyboard, `➡️ ${t("Next")}`, `xv:page:${start / 10 + 1}`, "success");
+  if (hasPrev || hasNext) keyboard.row();
+  button(keyboard, `🔎 ${t("New search")}`, "dl:xv", "danger");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+/** The card that stays after a file, with the audio and link buttons. */
+export function downloadDoneHtml(
+  title: string,
+  platform: string,
+  extra: string[],
+): string {
+  const lines = [
+    `<b>${escapeHtml(short(title, 90))}</b>`,
+    `${t("From")}: ${escapeHtml(platform)}`,
+    ...extra.filter((line) => line.length > 0),
+    "",
+    t("The file is above."),
+  ].filter((line) => line.length > 0);
+
+  return [`✅ <b>${t("Download ready")}</b>`, "", quote(box(lines.join("\n")))].join("\n");
+}
+
+export function downloadDoneKeyboard(hasAudio: boolean, source: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  if (hasAudio) button(keyboard, `🎵 ${t("Audio only")}`, "dl:audio", "success").row();
+  if (source) keyboard.url(`🔗 ${t("Open the post")}`, source).row();
+  button(keyboard, `🔁 ${t("Another link")}`, "menu:dl", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+// ---------------------------------------------------------------------------
+// Music
+// ---------------------------------------------------------------------------
+
+const MAX_LABEL = 60;
+
+function short(text: string, limit = MAX_LABEL): string {
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+/** Ask the user for a song name. */
+export function musicPromptHtml(): string {
+  const inner = [
+    `<b>${t("Find a song")}</b>`,
+    "",
+    t("Send the song name or the artist name in a message."),
+    "<code>? Alone</code>",
+    "<code>? Marshmello Alone</code>",
+    "",
+    `<i>${t("Then choose the song from the list and the bot sends the audio file.")}</i>`,
+  ].join("\n");
+
+  return [`🎵 <b>${t("Music")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function musicPromptKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+/** The five results, as a list with one button per song. */
+export function musicResultsHtml(query: string, tracks: Track[]): string {
+  const lines = tracks.map((track, index) => {
+    const mark = track.explicit ? " 🔞" : "";
+    return `${index + 1}. <b>${escapeHtml(short(track.title, 90))}</b>${mark}\n   ${escapeHtml(short(track.artist, 90))}`;
+  });
+
+  const inner = [
+    `<b>${t("Results for")}</b>`,
+    escapeHtml(short(query, 90)),
+    "",
+    ...lines,
+  ].join("\n");
+
+  return [
+    `🎵 <b>${t("Music")}</b> (${tracks.length})`,
+    "",
+    quote(box(inner)),
+    "",
+    `<i>${t("Tap a song below to get the file.")}</i>`,
+  ].join("\n");
+}
+
+/** One button per result; the index maps to the last search we ran. */
+export function musicResultsKeyboard(tracks: Track[]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  tracks.forEach((track, index) => {
+    const mark = track.explicit ? "🔞" : "🎧";
+    button(
+      keyboard,
+      `${mark} ${index + 1}. ${short(track.title, 40)}`.slice(0, 64),
+      `music:dl:${index}`,
+      "primary",
+    ).row();
+  });
+  button(keyboard, `🔍 ${t("Search again")}`, "menu:music", "success");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+/** The card that stays after the audio file. */
+export function musicDoneHtml(title: string, artist: string, duration: string): string {
+  const inner = [
+    `<b>${escapeHtml(short(title, 90))}</b>`,
+    escapeHtml(short(artist, 90)),
+    duration ? `${t("Length")}: ${escapeHtml(duration)}` : "",
+    "",
+    `${t("The audio file is above.")}`,
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n");
+
+  return [`✅ <b>${t("Download ready")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function musicDoneKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔍 ${t("Search again")}`, "menu:music", "success");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+/** One button per listed message; the index maps to the last list we fetched. */
+export function inboxKeyboard(messages: InboxMessage[]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  messages.slice(0, 10).forEach((message, index) => {
+    const label = `📩 ${index + 1}. ${message.subject.trim() || t("no subject")}`.slice(0, 64);
+    button(keyboard, label, `mail:read:${index}`, "primary").row();
+  });
+  button(keyboard, `🔄 ${t("Refresh")}`, "mail:inbox", "success");
+  button(keyboard, `⬅️ ${t("Back")}`, "menu:mail", "danger");
+  return keyboard;
+}

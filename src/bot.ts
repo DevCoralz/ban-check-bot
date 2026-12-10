@@ -6,9 +6,74 @@ import { ConfigError, loadConfig, type Config } from "./config.js";
 import { createChecker, runChecks, type BanStatus, type CheckResult } from "./checker.js";
 import { parseNumbers } from "./lib/numbers.js";
 import { formatResultCard, formatSkipped, summarize } from "./lib/report.js";
-import { quote, tinyCaps as t } from "./lib/tinycaps.js";
-import { checkMembership, homeHtml, joinKeyboard, joinPromptHtml, verifiedHtml } from "./joinGate.js";
+import { escapeHtml, quote, tinyCaps as t } from "./lib/tinycaps.js";
+import { checkMembership, joinKeyboard, joinPromptHtml, verifiedHtml } from "./joinGate.js";
 import { allChatIds, chatCount, recordChat, remoteSnapshotEnabled, restoreFromRemote } from "./chatStore.js";
+import { Emailnator, htmlToText, type EmailKind, type InboxMessage } from "./emailnator.js";
+import {
+  inboxHtml,
+  inboxKeyboard,
+  mailKeyboard,
+  mailPanelHtml,
+  menuHtml,
+  menuKeyboard,
+  musicDoneHtml,
+  musicDoneKeyboard,
+  musicPromptHtml,
+  musicPromptKeyboard,
+  musicResultsHtml,
+  musicResultsKeyboard,
+  ffLikeHtml,
+  ffLikeKeyboard,
+  ffProfileHtml,
+  ffProfileKeyboard,
+  ffPromptHtml,
+  ffPromptKeyboard,
+  downloadDoneHtml,
+  downloadDoneKeyboard,
+  converterHtml,
+  converterKeyboard,
+  downloaderHtml,
+  downloaderKeyboard,
+  dlModeHtml,
+  dlModeKeyboard,
+  dlSite,
+  dlSiteHtml,
+  dlSiteKeyboard,
+  xvPromptHtml,
+  xvPromptKeyboard,
+  xvResultsHtml,
+  xvResultsKeyboard,
+  readKeyboard,
+} from "./menu.js";
+import {
+  fetchAudio,
+  fetchCover,
+  getTrackFile,
+  MusicError,
+  searchTracks,
+  type Track,
+} from "./appleMusic.js";
+import { fetchImage, findProfile, FreeFireError, type FreeFireProfile } from "./freeFire.js";
+import { guestsFor, sendFreeFireLikes } from "./freeFireLikes.js";
+import {
+  DownloadError,
+  fetchMedia,
+  fetchThumb,
+  fileName,
+  isLink,
+  MAX_BYTES,
+  resolve as resolveMedia,
+  SPLIT_MAX_BYTES,
+  splitVideo,
+  toMp3,
+  type MediaItem,
+  type MediaMode,
+  type MediaResult,
+} from "./downloader.js";
+import { getMail, getPrefs, mailMinutesLeft, putMail, setPrefs, type MailPrefs } from "./tempMailStore.js";
+import { searchVideos, XvError, type XvItem } from "./xvideos.js";
+import { em } from "./lib/emoji.js";
 
 
 let config: Config;
@@ -40,12 +105,160 @@ const STATUS_IMAGE: Record<BanStatus, string> = {
 };
 const MENU_IMAGE = "assets/menu.jpg";
 
+const mailer = new Emailnator();
+
+// The message ids behind the buttons of the last inbox the user opened. Only
+// the user's current address is listed, so this map is dropped on a new address.
+const inboxCache = new Map<number, InboxMessage[]>();
+
+// Users who pressed the music button and now must send a song name.
+const musicWaiting = new Set<number>();
+
+// Users who pressed the Free Fire button and now must send a player UID.
+const ffWaiting = new Set<number>();
+
+// The last profile per user, so the likes button knows the region.
+const ffCache = new Map<number, FreeFireProfile>();
+
+// Likes are limited to one request a minute per user, to spare the free API.
+const lastLike = new Map<number, number>();
+const LIKE_GAP_MS = 60_000;
+
+// The last song list per user, so a button can pick a song by index.
+const musicCache = new Map<number, { query: string; tracks: Track[]; at: number }>();
+const MUSIC_TTL_MS = 10 * 60 * 1000;
+
+/** True when Telegram refused the edit because nothing changed. */
+function isUnmodified(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("message is not modified");
+}
+
 function imageExists(path: string): boolean {
   try {
     return existsSync(path);
   } catch {
     return false;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Shared UI helpers
+// ---------------------------------------------------------------------------
+
+// The last card the bot sent to each chat. A new card deletes it, so the chat
+// keeps one card instead of growing a long stack of old menus and inboxes.
+const lastCard = new Map<number, number>();
+
+async function dropLastCard(ctx: Context, keep?: number): Promise<void> {
+  const chatId = ctx.chat?.id;
+  if (chatId === undefined) return;
+  const previous = lastCard.get(chatId);
+  if (previous === undefined || previous === keep) return;
+  lastCard.delete(chatId);
+  // A missing or already deleted message is not an error for us.
+  await ctx.api.deleteMessage(chatId, previous).catch(() => undefined);
+}
+
+/** Send a new card, after the old card of this chat is removed. */
+async function sendCard(
+  ctx: Context,
+  caption: string,
+  keyboard?: InlineKeyboard,
+): Promise<void> {
+  await dropLastCard(ctx);
+  const sent = await ctx.reply(caption, {
+    parse_mode: "HTML",
+    ...(keyboard ? { reply_markup: keyboard } : {}),
+  });
+  lastCard.set(sent.chat.id, sent.message_id);
+}
+
+/** Send a photo with a card caption, after the old card of this chat is removed. */
+async function sendPhotoCard(
+  ctx: Context,
+  bytes: Buffer,
+  caption: string,
+  keyboard: InlineKeyboard,
+): Promise<void> {
+  await dropLastCard(ctx);
+  const sent = await ctx.replyWithPhoto(new InputFile(bytes, "profile.jpg"), {
+    caption,
+    parse_mode: "HTML",
+    reply_markup: keyboard,
+  });
+  lastCard.set(sent.chat.id, sent.message_id);
+}
+
+/** Show a card, editing the message a button belongs to when possible. */
+async function showCard(
+  ctx: Context,
+  caption: string,
+  keyboard: InlineKeyboard,
+): Promise<void> {
+  const chatId = ctx.chat?.id;
+  const sourceId = ctx.callbackQuery?.message?.message_id;
+  if (ctx.callbackQuery) {
+    try {
+      await ctx.editMessageCaption({ caption, parse_mode: "HTML", reply_markup: keyboard });
+      if (chatId !== undefined && sourceId !== undefined) lastCard.set(chatId, sourceId);
+      return;
+    } catch (error) {
+      // Identical content: the card is already what we want.
+      if (isUnmodified(error)) {
+        if (chatId !== undefined && sourceId !== undefined) lastCard.set(chatId, sourceId);
+        return;
+      }
+      try {
+        await ctx.editMessageText(caption, { parse_mode: "HTML", reply_markup: keyboard });
+        if (chatId !== undefined && sourceId !== undefined) lastCard.set(chatId, sourceId);
+        return;
+      } catch (inner) {
+        // The edit is impossible (same text, other content): send a new card.
+        if (isUnmodified(inner)) {
+          if (chatId !== undefined && sourceId !== undefined) lastCard.set(chatId, sourceId);
+          return;
+        }
+      }
+    }
+  }
+  // The old card cannot be edited. Remove it, then send the new card.
+  await sendCard(ctx, caption, keyboard);
+}
+
+async function sendMenu(ctx: Context): Promise<void> {
+  const caption = menuHtml();
+  const keyboard = menuKeyboard();
+  await dropLastCard(ctx);
+  if (imageExists(MENU_IMAGE)) {
+    const sent = await ctx.replyWithPhoto(new InputFile(MENU_IMAGE), {
+      caption,
+      parse_mode: "HTML",
+      reply_markup: keyboard,
+    });
+    lastCard.set(sent.chat.id, sent.message_id);
+    return;
+  }
+  const sent = await ctx.reply(caption, { parse_mode: "HTML", reply_markup: keyboard });
+  lastCard.set(sent.chat.id, sent.message_id);
+}
+
+// ---------------------------------------------------------------------------
+// Temporary Gmail (emailnator.com)
+// ---------------------------------------------------------------------------
+
+/** The emailnator options that match the user's toggles. */
+function mailKinds(prefs: MailPrefs): EmailKind[] {
+  const kinds: EmailKind[] = [];
+  if (prefs.plus) kinds.push("plusGmail");
+  if (prefs.dot) kinds.push("dotGmail");
+  if (prefs.googlemail) kinds.push("googleMail");
+  if (prefs.custom) kinds.push("domain");
+  return kinds;
+}
+
+function mailCaption(userId: number): string {
+  const account = getMail(userId);
+  return mailPanelHtml(getPrefs(userId), account, account ? mailMinutesLeft(account) : 0);
 }
 
 // Admins currently in "send the message to broadcast" mode.
@@ -277,19 +490,896 @@ bot.command("broadcast", async (ctx) => {
 
 bot.command("start", async (ctx) => {
   if (!(await guard(ctx))) return;
-  if (imageExists(MENU_IMAGE)) {
-    await ctx.replyWithPhoto(new InputFile(MENU_IMAGE), { caption: homeHtml(), parse_mode: "HTML" });
-  } else {
-    await ctx.reply(homeHtml(), { parse_mode: "HTML" });
-  }
+  await sendMenu(ctx);
 });
 
 bot.command("help", async (ctx) => {
   if (!(await guard(ctx))) return;
-  if (imageExists(MENU_IMAGE)) {
-    await ctx.replyWithPhoto(new InputFile(MENU_IMAGE), { caption: homeHtml(), parse_mode: "HTML" });
+  await sendMenu(ctx);
+});
+
+bot.command("menu", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await sendMenu(ctx);
+});
+
+bot.command("mail", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  await ctx.reply(mailCaption(userId), {
+    parse_mode: "HTML",
+    reply_markup: mailKeyboard(getPrefs(userId), getMail(userId) !== undefined),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Menu buttons
+// ---------------------------------------------------------------------------
+
+bot.callbackQuery("menu", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, menuHtml(), menuKeyboard());
+});
+
+bot.callbackQuery("menu:check", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await sendCard(
+    ctx,
+    quote(
+      `<b>${t("Ban check")}</b>\n${t("Send one or more numbers like this")}:\n<code>? +27212345678</code>\n<code>? +27212345678, 37312345678</code>`,
+    ),
+  );
+});
+
+bot.callbackQuery("menu:ff", async (ctx) => {
+  ffWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🎮 ${t("Send the player UID")}` });
+  await showCard(ctx, ffPromptHtml(), ffPromptKeyboard());
+});
+
+bot.callbackQuery("menu:dl", async (ctx) => {
+  await ctx.answerCallbackQuery({ text: `📥 ${t("Send the link")}` });
+  await showCard(ctx, downloaderHtml(), downloaderKeyboard());
+});
+
+bot.callbackQuery("menu:music", async (ctx) => {
+  musicWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🎵 ${t("Send the song name")}` });
+  await showCard(ctx, musicPromptHtml(), musicPromptKeyboard());
+});
+
+bot.callbackQuery("menu:mail", async (ctx) => {
+  const userId = ctx.from.id;
+  await ctx.answerCallbackQuery();
+  await showCard(
+    ctx,
+    mailCaption(userId),
+    mailKeyboard(getPrefs(userId), getMail(userId) !== undefined),
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Temporary Gmail buttons
+// ---------------------------------------------------------------------------
+
+bot.callbackQuery("mail:new", async (ctx) => {
+  const userId = ctx.from.id;
+  await ctx.answerCallbackQuery({ text: `⏳ ${t("Creating a new address")}…` });
+  const prefs = getPrefs(userId);
+  try {
+    const address = await mailer.generate(mailKinds(prefs));
+    // A new address replaces the old one: its inbox is no longer readable.
+    putMail(userId, address, address);
+    inboxCache.delete(userId);
+    await showCard(ctx, mailCaption(userId), mailKeyboard(prefs, true));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("Could not generate an address:", message);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not create an address")}: ${escapeHtml(message)}`),
+      mailKeyboard(prefs, getMail(userId) !== undefined),
+    );
+  }
+});
+
+bot.callbackQuery(/^mail:opt:(plus|dot|googlemail|custom)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const key = String(ctx.match[1] ?? "");
+  const prefs = getPrefs(userId);
+  if (key === "plus") prefs.plus = !prefs.plus;
+  if (key === "dot") prefs.dot = !prefs.dot;
+  if (key === "googlemail") prefs.googlemail = !prefs.googlemail;
+  if (key === "custom") prefs.custom = !prefs.custom;
+  setPrefs(userId, prefs);
+  await ctx.answerCallbackQuery({ text: `✅ ${t("Saved")}` });
+  await showCard(ctx, mailCaption(userId), mailKeyboard(prefs, getMail(userId) !== undefined));
+});
+
+bot.callbackQuery("mail:inbox", async (ctx) => {
+  const userId = ctx.from.id;
+  const account = getMail(userId);
+  if (!account) {
+    await ctx.answerCallbackQuery({
+      text: t("Create an address first"),
+      show_alert: true,
+    });
+    return;
+  }
+  await ctx.answerCallbackQuery({ text: `⏳ ${t("Loading the inbox")}…` });
+  try {
+    const messages = await mailer.inbox(account.address);
+    inboxCache.set(userId, messages);
+    await showCard(ctx, inboxHtml(account, messages), inboxKeyboard(messages));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("Could not load the inbox:", message);
+    await sendCard(
+      ctx,
+      quote(`${em("warning")} ${t("Could not load the inbox")}: ${escapeHtml(message)}`),
+      readKeyboard(),
+    );
+  }
+});
+
+bot.callbackQuery(/^mail:read:(\d+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const account = getMail(userId);
+  if (!account) {
+    await ctx.answerCallbackQuery({ text: t("Create an address first"), show_alert: true });
+    return;
+  }
+  const index = Number(ctx.match[1] ?? -1);
+  const item = (inboxCache.get(userId) ?? [])[index];
+  if (!item) {
+    await ctx.answerCallbackQuery({ text: t("Refresh the inbox first"), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery({ text: `⏳ ${t("Opening")}…` });
+  try {
+    const full = await mailer.message(item.id);
+    const body = htmlToText(full.content).slice(0, 3500);
+    const header = [
+      `${em("message")} <b>${escapeHtml(full.subject.trim() || t("no subject"))}</b>`,
+      `${t("From")}: ${escapeHtml(full.from.trim())}${full.time ? ` · ${escapeHtml(full.time)}` : ""}`,
+    ].join("\n");
+    await sendCard(
+      ctx,
+      [header, "", quote(`<pre>${escapeHtml(body || t("This message has no readable text."))}</pre>`)].join(
+        "\n",
+      ),
+      readKeyboard(),
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("Could not open the message:", message);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not open the message")}: ${escapeHtml(message)}`),
+      readKeyboard(),
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Free Fire
+// ---------------------------------------------------------------------------
+
+async function runFreeFireLookup(ctx: Context, uid: string): Promise<void> {
+  const userId = ctx.from?.id;
+  const clean = uid.replace(/[^\d]/g, "");
+  if (clean.length < 4 || clean.length > 15) {
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Send a player UID with 4 to 15 digits")}`),
+      ffPromptKeyboard(),
+    );
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🔍 ${t("Looking for the player")}: <code>${clean}</code>…`), {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const profile = await findProfile(clean);
+    if (userId !== undefined) ffCache.set(userId, profile);
+    const image = await fetchImage(profile.cardImage ?? "");
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    const caption = ffProfileHtml(profile);
+    const canLike = guestsFor(profile.region).length > 0;
+    if (image) {
+      await sendPhotoCard(ctx, image, caption, ffProfileKeyboard(profile.uid, canLike));
+    } else {
+      await sendCard(ctx, caption, ffProfileKeyboard(profile.uid, canLike));
+    }
+  } catch (error) {
+    const message = error instanceof FreeFireError ? error.message : String(error);
+    console.warn("Free Fire lookup failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(
+        `✖ ${t("No player found for")} <code>${clean}</code>\n\n<i>${t("A new guest account must first open the game and choose a name. Then the profile exists.")}</i>`,
+      ),
+      ffPromptKeyboard(),
+    );
+  }
+}
+
+bot.command("ff", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) ffWaiting.add(ctx.from.id);
+    await sendCard(ctx, ffPromptHtml(), ffPromptKeyboard());
+    return;
+  }
+  await runFreeFireLookup(ctx, payload);
+});
+
+bot.callbackQuery(/^ff:profile:(\d+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await runFreeFireLookup(ctx, String(ctx.match[1] ?? ""));
+});
+
+bot.callbackQuery(/^ff:like:(\d+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const uid = String(ctx.match[1] ?? "").replace(/[^\d]/g, "");
+  if (uid.length < 4) {
+    await ctx.answerCallbackQuery({ text: t("Bad UID"), show_alert: true });
+    return;
+  }
+
+  const last = lastLike.get(userId) ?? 0;
+  if (Date.now() - last < LIKE_GAP_MS) {
+    const wait = Math.ceil((LIKE_GAP_MS - (Date.now() - last)) / 1000);
+    await ctx.answerCallbackQuery({
+      text: `${t("Wait")} ${wait}s`,
+      show_alert: true,
+    });
+    return;
+  }
+
+  lastLike.set(userId, Date.now());
+  await ctx.answerCallbackQuery({ text: `❤️ ${t("Sending likes")}…` });
+
+  const profile = ffCache.get(userId);
+  const region = profile?.region ?? "";
+  if (guestsFor(region).length === 0) {
+    lastLike.delete(userId);
+    await sendCard(
+      ctx,
+      quote(
+        `✖ ${t("No guest accounts for")} <b>${escapeHtml(region || "?")}</b>.\n\n${t("Likes need Free Fire guest accounts (UID and password) in data/ff-guests.json.")}`,
+      ),
+      ffLikeKeyboard(uid),
+    );
+    return;
+  }
+
+  try {
+    const summary = await sendFreeFireLikes(uid, region, 100);
+    const shown: FreeFireProfile = profile ?? {
+      uid,
+      region,
+      nickname: "Player",
+      level: 0,
+      exp: "",
+      rank: "",
+      rankPoints: "",
+      maxRank: "",
+      csRank: "",
+      csRankPoints: "",
+      liked: "",
+      elitePass: false,
+      lastLogin: "",
+      created: "",
+    };
+    await sendCard(ctx, ffLikeHtml(shown, summary), ffLikeKeyboard(uid));
+  } catch (error) {
+    const message = error instanceof FreeFireError ? error.message : String(error);
+    console.warn("Free Fire likes failed:", message);
+    lastLike.delete(userId);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not send likes")}: ${escapeHtml(message)}`),
+      ffLikeKeyboard(uid),
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Music (Apple Music)
+// ---------------------------------------------------------------------------
+
+/** "4:33" becomes 273. */
+function durationSeconds(text: string): number | undefined {
+  const parts = text.split(":").map((part) => Number(part.trim()));
+  if (parts.some((part) => !Number.isFinite(part))) return undefined;
+  if (parts.length === 2) return parts[0]! * 60 + parts[1]!;
+  if (parts.length === 3) return parts[0]! * 3600 + parts[1]! * 60 + parts[2]!;
+  return undefined;
+}
+
+async function runMusicSearch(ctx: Context, query: string): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  const clean = query.trim().slice(0, 120);
+  if (!clean) {
+    await sendCard(ctx, musicPromptHtml(), musicPromptKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🔍 ${t("Searching for")}: <b>${escapeHtml(clean)}</b>…`), {
+    parse_mode: "HTML",
+  });
+
+  try {
+    const tracks = await searchTracks(clean);
+    musicCache.set(userId, { query: clean, tracks, at: Date.now() });
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, musicResultsHtml(clean, tracks), musicResultsKeyboard(tracks));
+  } catch (error) {
+    const message = error instanceof MusicError ? error.message : String(error);
+    console.warn("Music search failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("No song found")}: ${escapeHtml(clean)}`),
+      musicPromptKeyboard(),
+    );
+  }
+}
+
+bot.command(["play", "apple"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) musicWaiting.add(ctx.from.id);
+    await sendCard(ctx, musicPromptHtml(), musicPromptKeyboard());
+    return;
+  }
+  await runMusicSearch(ctx, payload);
+});
+
+bot.callbackQuery(/^music:dl:(\d+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const index = Number(ctx.match[1] ?? -1);
+  const cache = musicCache.get(userId);
+  if (!cache || Date.now() - cache.at > MUSIC_TTL_MS || !cache.tracks[index]) {
+    await ctx.answerCallbackQuery({ text: t("Search again first"), show_alert: true });
+    return;
+  }
+
+  const track = cache.tracks[index]!;
+  await ctx.answerCallbackQuery({ text: `⬇️ ${t("Preparing the file")}…` });
+
+  try {
+    const file = await getTrackFile(cache.query, track.url);
+    const bytes = await fetchAudio(file.downloadUrl);
+    if (bytes.length > 45 * 1024 * 1024) {
+      throw new MusicError("The file is too big for Telegram.");
+    }
+
+    const title = file.title || track.title;
+    const artist = file.artist || track.artist;
+    const seconds = file.duration ? durationSeconds(file.duration) : undefined;
+
+    // The album art becomes the audio thumbnail. It is optional on purpose:
+    // a missing cover must not stop the file.
+    const cover = await fetchCover(track.cover || file.cover || "");
+
+    await ctx.replyWithAudio(new InputFile(bytes, `${title}.mp3`), {
+      title,
+      performer: artist,
+      ...(seconds !== undefined ? { duration: seconds } : {}),
+      ...(cover ? { thumbnail: new InputFile(cover, "cover.jpg") } : {}),
+    });
+
+    await sendCard(ctx, musicDoneHtml(title, artist, file.duration), musicDoneKeyboard());
+  } catch (error) {
+    const message = error instanceof MusicError ? error.message : String(error);
+    console.warn("Music download failed:", message);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not download the song")}: ${escapeHtml(message)}`),
+      musicResultsKeyboard(cache.tracks),
+    );
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Downloader (TikTok, Instagram, Facebook, YouTube, X, xvideos, …)
+// ---------------------------------------------------------------------------
+
+// Users who pressed the XVideos button and now must send a search name.
+const xvWaiting = new Set<number>();
+
+// The search results each user is looking at, 10 per page.
+const xvCache = new Map<
+  number,
+  { query: string; items: XvItem[]; pagesLoaded: number; at: number }
+>();
+const XV_PAGE_SIZE = 10;
+const XV_MAX_PAGES = 5;
+
+// Users who chose a platform and a format, and now must send a link.
+const dlWaiting = new Map<number, { site: string; mode: MediaMode }>();
+
+// The format each user picked for an XVideos search result.
+const xvMode = new Map<number, MediaMode>();
+
+// Users who pressed the MP4 to MP3 button and now must send a file.
+const convWaiting = new Set<number>();
+
+// The last link each user sent, so the audio button knows which file to grab.
+const dlCache = new Map<number, { result: MediaResult; source: string; at: number }>();
+const DL_TTL_MS = 15 * 60 * 1000;
+
+function clip(text: string, limit: number): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean;
+}
+
+function humanSize(bytes: number | undefined): string {
+  if (!bytes || bytes <= 0) return "";
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function humanDuration(seconds: number): string {
+  if (!seconds || seconds <= 0) return "";
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+}
+
+/** Send one photo or a photo album. */
+async function sendPhotos(
+  ctx: Context,
+  images: MediaItem[],
+  title: string,
+  caption: string,
+): Promise<void> {
+  const photos: InputFile[] = [];
+  for (const image of images.slice(0, 10)) {
+    const ext = image.ext === "png" ? "png" : "jpg";
+    photos.push(new InputFile(await fetchMedia(image.url, 10 * 1024 * 1024), fileName(title, ext)));
+  }
+  if (photos.length === 1) {
+    await ctx.replyWithPhoto(photos[0]!, { caption, parse_mode: "HTML" });
+    return;
+  }
+  await ctx.replyWithMediaGroup(photos.map((media) => ({ type: "photo" as const, media })));
+}
+
+async function runDownload(
+  ctx: Context,
+  link: string,
+  mode: MediaMode | "any" = "any",
+): Promise<void> {
+  const userId = ctx.from?.id;
+  const url = link.trim();
+  if (!isLink(url)) {
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Send a full link that starts with http")}`),
+      downloaderKeyboard(),
+    );
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🔗 ${t("Reading the link")}…`), { parse_mode: "HTML" });
+  let result: MediaResult;
+  try {
+    result = await resolveMedia(url);
+    if (userId !== undefined) dlCache.set(userId, { result, source: url, at: Date.now() });
+    await ctx.api
+      .editMessageText(notice.chat.id, notice.message_id, quote(`⬇️ ${t("Downloading the file")}…`), {
+        parse_mode: "HTML",
+      })
+      .catch(() => undefined);
+  } catch (error) {
+    const message = error instanceof DownloadError ? error.message : String(error);
+    console.warn("Download failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not download that link")}\n\n<i>${escapeHtml(clip(message, 160))}</i>`),
+      downloaderKeyboard(),
+    );
+    return;
+  }
+
+  const caption = [
+    `<b>${escapeHtml(clip(result.title, 200))}</b>`,
+    result.author ? `<i>${escapeHtml(clip(result.author, 60))}</i>` : "",
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n");
+
+  const video = result.items.find((item) => item.kind === "video");
+  const images = result.items.filter((item) => item.kind === "image");
+
+  try {
+    if (mode === "image") {
+      if (images.length === 0) throw new DownloadError("This link has no image.");
+      await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+      await sendPhotos(ctx, images, result.title, caption);
+    } else if (mode === "audio") {
+      const thumb = await fetchThumb(result.thumbnail);
+      let bytes: Buffer;
+      let ext = "mp3";
+      if (video) {
+        await ctx.api
+          .editMessageText(
+            notice.chat.id,
+            notice.message_id,
+            quote(`🎵 ${t("Taking the sound out of the video")}…`),
+            { parse_mode: "HTML" },
+          )
+          .catch(() => undefined);
+        const raw = await fetchMedia(video.url, SPLIT_MAX_BYTES);
+        bytes = await toMp3(raw, video.ext || "mp4");
+      } else if (result.audio) {
+        bytes = await fetchMedia(result.audio, 45 * 1024 * 1024);
+        ext = result.audioExt === "mp3" ? "mp3" : "m4a";
+      } else {
+        throw new DownloadError("This link has no sound.");
+      }
+      await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+      await ctx.replyWithAudio(new InputFile(bytes, fileName(result.title, ext)), {
+        title: clip(result.title, 60),
+        ...(result.author ? { performer: clip(result.author, 60) } : {}),
+        ...(result.duration > 0 ? { duration: result.duration } : {}),
+        ...(thumb ? { thumbnail: new InputFile(thumb, "cover.jpg") } : {}),
+      });
+    } else if (video) {
+      const bytes = await fetchMedia(video.url, SPLIT_MAX_BYTES);
+      const thumb = await fetchThumb(result.thumbnail);
+      if (bytes.length > MAX_BYTES) {
+        // Telegram stops at 50 MB, so cut the file and send the parts.
+        await ctx.api
+          .editMessageText(
+            notice.chat.id,
+            notice.message_id,
+            quote(`✂️ ${t("The file is big. Cutting it into parts")}…`),
+            { parse_mode: "HTML" },
+          )
+          .catch(() => undefined);
+        let parts: Awaited<ReturnType<typeof splitVideo>>;
+        try {
+          parts = await splitVideo(bytes, video.ext || "mp4", result.duration);
+        } catch (error) {
+          await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+          await sendCard(
+            ctx,
+            quote(
+              `${em("warning")} ${t("The file is too big for Telegram")} (${humanSize(bytes.length)}).\n\n${t("Open the post and save it in your browser.")}`,
+            ),
+            downloadDoneKeyboard(false, url),
+          );
+          return;
+        }
+        await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+        for (const [index, part] of parts.entries()) {
+          await ctx.replyWithVideo(
+            new InputFile(
+              part.bytes,
+              fileName(`${result.title} part ${index + 1}`, video.ext || "mp4"),
+            ),
+            {
+              caption: `${caption}\n\n<b>${t("Part")} ${index + 1}/${parts.length}</b>`,
+              parse_mode: "HTML",
+              supports_streaming: true,
+              ...(thumb && index === 0 ? { thumbnail: new InputFile(thumb, "thumb.jpg") } : {}),
+            },
+          );
+        }
+      } else {
+        await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+        await ctx.replyWithVideo(new InputFile(bytes, fileName(result.title, video.ext || "mp4")), {
+          caption,
+          parse_mode: "HTML",
+          supports_streaming: true,
+          ...(result.duration > 0 ? { duration: result.duration } : {}),
+          ...(video.width ? { width: video.width } : {}),
+          ...(video.height ? { height: video.height } : {}),
+          ...(thumb ? { thumbnail: new InputFile(thumb, "thumb.jpg") } : {}),
+        });
+      }
+    } else if (images.length > 0) {
+      await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+      await sendPhotos(ctx, images, result.title, caption);
+    } else if (result.audio) {
+      const ext = result.audioExt === "mp3" ? "mp3" : "m4a";
+      const bytes = await fetchMedia(result.audio, 45 * 1024 * 1024);
+      await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+      await ctx.replyWithAudio(new InputFile(bytes, fileName(result.title, ext)), {
+        title: clip(result.title, 60),
+        ...(result.author ? { performer: clip(result.author, 60) } : {}),
+        ...(result.duration > 0 ? { duration: result.duration } : {}),
+      });
+    } else {
+      throw new DownloadError("No file on that link.");
+    }
+
+    const extra = [
+      humanDuration(result.duration) ? `${t("Length")}: ${humanDuration(result.duration)}` : "",
+      images.length > 1 ? `${t("Photos")}: ${images.length}` : "",
+      `${t("Saved with")}: ${result.engine}`,
+    ];
+    await sendCard(
+      ctx,
+      downloadDoneHtml(result.title, result.platform, extra),
+      downloadDoneKeyboard(Boolean(result.audio) && video !== undefined, url),
+    );
+  } catch (error) {
+    const message = error instanceof DownloadError ? error.message : String(error);
+    console.warn("Download send failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(
+        `✖ ${t("Could not send the file")}: ${escapeHtml(clip(message, 140))}\n\n${t("Try the link again, or open the post in a browser.")}`,
+      ),
+      downloadDoneKeyboard(false, url),
+    );
+  }
+}
+
+/** Convert one sent video file into an MP3 and send it back. */
+async function runConvert(ctx: Context, fileId: string, name: string): Promise<void> {
+  const notice = await ctx.reply(quote(`🎬 ${t("Making the MP3")}…`), { parse_mode: "HTML" });
+  try {
+    const file = await ctx.api.getFile(fileId);
+    if (!file.file_path) throw new DownloadError("Telegram gave no file path.");
+    // Telegram lets a bot download a file up to 20 MB only.
+    if ((file.file_size ?? 0) > 20 * 1024 * 1024) {
+      throw new DownloadError("Telegram lets a bot download a file up to 20 MB.");
+    }
+    const response = await fetch(`https://api.telegram.org/file/bot${config.botToken}/${file.file_path}`);
+    if (!response.ok) throw new DownloadError(`The file host returned HTTP ${response.status}.`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const ext = (name.split(".").pop() ?? "mp4").toLowerCase();
+    const mp3 = await toMp3(bytes, ext);
+    const title = name.replace(/\.[^.]+$/, "") || "audio";
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await ctx.replyWithAudio(new InputFile(mp3, fileName(title, "mp3")), {
+      title: clip(title, 60),
+    });
+    await sendCard(ctx, musicDoneHtml(title, "MP4 → MP3", ""), converterKeyboard());
+  } catch (error) {
+    const message = error instanceof DownloadError ? error.message : String(error);
+    console.warn("Convert failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not convert the file")}: ${escapeHtml(clip(message, 140))}`),
+      converterKeyboard(),
+    );
+  }
+}
+
+bot.callbackQuery("menu:conv", async (ctx) => {
+  convWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🎬 ${t("Send a video file")}` });
+  await showCard(ctx, converterHtml(), converterKeyboard());
+});
+
+bot.on("message:video", async (ctx) => {
+  const from = ctx.from;
+  if (!(await guard(ctx))) return;
+  if (from && convWaiting.delete(from.id)) {
+    await runConvert(ctx, ctx.message.video.file_id, ctx.message.video.file_name ?? "video.mp4");
+    return;
+  }
+  await ctx.reply(quote(`🎬 ${t("Tap MP4 to MP3 in the menu first.")}`), { parse_mode: "HTML" });
+});
+
+// ---------------------------------------------------------------------------
+// XVideos search (name in, list out, then one tap to download)
+// ---------------------------------------------------------------------------
+
+/** Load one more page of results into the user's cache, when allowed. */
+async function loadMoreXv(cache: { query: string; items: XvItem[]; pagesLoaded: number }, need: number): Promise<void> {
+  while (cache.items.length < need && cache.pagesLoaded < XV_MAX_PAGES) {
+    let more: XvItem[] = [];
+    try {
+      more = await searchVideos(cache.query, cache.pagesLoaded + 1);
+    } catch (error) {
+      console.warn("XVideos page failed:", error instanceof Error ? error.message : error);
+    }
+    cache.pagesLoaded += 1;
+    if (more.length === 0) break;
+    const known = new Set(cache.items.map((item) => item.url));
+    cache.items.push(...more.filter((item) => !known.has(item.url)));
+  }
+}
+
+function xvPageCard(cache: { query: string; items: XvItem[]; pagesLoaded: number }, page: number): {
+  html: string;
+  keyboard: ReturnType<typeof xvResultsKeyboard>;
+} {
+  const start = page * XV_PAGE_SIZE;
+  const slice = cache.items.slice(start, start + XV_PAGE_SIZE);
+  const hasNext =
+    cache.items.length > start + XV_PAGE_SIZE ||
+    (cache.pagesLoaded < XV_MAX_PAGES && slice.length === XV_PAGE_SIZE);
+  return {
+    html: xvResultsHtml(cache.query, slice, page),
+    keyboard: xvResultsKeyboard(slice, start, page > 0, hasNext),
+  };
+}
+
+async function runXvSearch(ctx: Context, query: string): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  const clean = query.trim().slice(0, 80);
+  if (!clean || isLink(clean)) {
+    await sendCard(ctx, xvPromptHtml(), xvPromptKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(
+    quote(`🔎 ${t("Searching XVideos for")}: <b>${escapeHtml(clean)}</b>…`),
+    { parse_mode: "HTML" },
+  );
+
+  try {
+    const items = await searchVideos(clean, 1);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    if (items.length === 0) {
+      await sendCard(
+        ctx,
+        quote(`✖ ${t("No result for")} <b>${escapeHtml(clean)}</b>.\n\n${t("Try other words.")}`),
+        xvPromptKeyboard(),
+      );
+      return;
+    }
+    const cache = { query: clean, items, pagesLoaded: 1, at: Date.now() };
+    xvCache.set(userId, cache);
+    const card = xvPageCard(cache, 0);
+    await sendCard(ctx, card.html, card.keyboard);
+  } catch (error) {
+    const message = error instanceof XvError ? error.message : String(error);
+    console.warn("XVideos search failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("The search failed")}: ${escapeHtml(clip(message, 140))}`),
+      xvPromptKeyboard(),
+    );
+  }
+}
+
+bot.callbackQuery(/^dl:site:([a-z]+)$/, async (ctx) => {
+  const key = ctx.match[1] ?? "";
+  if (!ctx.from || !dlSite(key)) {
+    await ctx.answerCallbackQuery();
+    return;
+  }
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, dlSiteHtml(key), dlSiteKeyboard(key));
+});
+
+bot.callbackQuery(/^dl:m:([a-z]+):(video|audio|image)$/, async (ctx) => {
+  const key = ctx.match[1] ?? "";
+  const mode = (ctx.match[2] ?? "video") as MediaMode;
+  const userId = ctx.from?.id;
+  if (userId === undefined || !dlSite(key)) {
+    await ctx.answerCallbackQuery();
+    return;
+  }
+  if (key === "xvideos") {
+    // A name search needs its own flow with the Next button.
+    xvMode.set(userId, mode);
+    xvWaiting.add(userId);
+    await ctx.answerCallbackQuery({ text: `🔞 ${t("Send a name")}` });
+    await showCard(ctx, xvPromptHtml(), xvPromptKeyboard());
+    return;
+  }
+  dlWaiting.set(userId, { site: key, mode });
+  await ctx.answerCallbackQuery({ text: `📥 ${t("Send the link")}` });
+  await showCard(ctx, dlModeHtml(key, mode), dlModeKeyboard(key));
+});
+
+bot.callbackQuery("dl:xv", async (ctx) => {
+  xvWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🔞 ${t("Send a name")}` });
+  await showCard(ctx, xvPromptHtml(), xvPromptKeyboard());
+});
+
+bot.callbackQuery(/^xv:page:(\d+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const page = Number(ctx.match[1] ?? 0);
+  const cache = xvCache.get(userId);
+  if (!cache || Date.now() - cache.at > DL_TTL_MS) {
+    await ctx.answerCallbackQuery({ text: t("Search again first"), show_alert: true });
+    return;
+  }
+
+  const need = (page + 1) * XV_PAGE_SIZE;
+  if (cache.items.length < need && cache.pagesLoaded < XV_MAX_PAGES) {
+    await ctx.answerCallbackQuery({ text: `⏳ ${t("Loading more")}…` });
+    await loadMoreXv(cache, need);
   } else {
-    await ctx.reply(homeHtml(), { parse_mode: "HTML" });
+    await ctx.answerCallbackQuery();
+  }
+
+  if (page > 0 && cache.items.length <= page * XV_PAGE_SIZE) {
+    await sendCard(ctx, quote(`✖ ${t("No more results.")}`), xvPromptKeyboard());
+    return;
+  }
+
+  cache.at = Date.now();
+  const card = xvPageCard(cache, page);
+  await showCard(ctx, card.html, card.keyboard);
+});
+
+bot.callbackQuery(/^xv:dl:(\d+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const cache = xvCache.get(userId);
+  const item = cache?.items[Number(ctx.match[1] ?? -1)];
+  if (!cache || !item) {
+    await ctx.answerCallbackQuery({ text: t("Search again first"), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery({ text: `⬇️ ${t("Downloading")}…` });
+  await runDownload(ctx, item.url, xvMode.get(userId) ?? "video");
+});
+
+bot.command(["xv", "xvideos"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) xvWaiting.add(ctx.from.id);
+    await sendCard(ctx, xvPromptHtml(), xvPromptKeyboard());
+    return;
+  }
+  await runXvSearch(ctx, payload);
+});
+
+bot.command(["dl", "download"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    await sendCard(ctx, downloaderHtml(), downloaderKeyboard());
+    return;
+  }
+  await runDownload(ctx, payload);
+});
+
+bot.callbackQuery("dl:audio", async (ctx) => {
+  const userId = ctx.from.id;
+  const cache = dlCache.get(userId);
+  if (!cache || Date.now() - cache.at > DL_TTL_MS || !cache.result.audio) {
+    await ctx.answerCallbackQuery({ text: t("Send the link again"), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery({ text: `🎵 ${t("Preparing the audio")}…` });
+  try {
+    const ext = cache.result.audioExt === "mp3" ? "mp3" : "m4a";
+    const bytes = await fetchMedia(cache.result.audio, 45 * 1024 * 1024);
+    await ctx.replyWithAudio(new InputFile(bytes, fileName(cache.result.title, ext)), {
+      title: clip(cache.result.title, 60),
+      ...(cache.result.author ? { performer: clip(cache.result.author, 60) } : {}),
+      ...(cache.result.duration > 0 ? { duration: cache.result.duration } : {}),
+    });
+    await showCard(
+      ctx,
+      downloadDoneHtml(cache.result.title, cache.result.platform, [t("The audio file is above.")]),
+      downloadDoneKeyboard(false, cache.source),
+    );
+  } catch (error) {
+    const message = error instanceof DownloadError ? error.message : String(error);
+    console.warn("Audio download failed:", message);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not get the audio")}: ${escapeHtml(clip(message, 140))}`),
+      downloadDoneKeyboard(false, cache.source),
+    );
   }
 });
 
@@ -348,6 +1438,48 @@ bot.on("message:text", async (ctx) => {
   if (!(await guard(ctx))) return;
   const text = ctx.message.text.trim();
 
+  // After the Free Fire button, the next message is a player UID.
+  if (from && !text.startsWith("/") && ffWaiting.delete(from.id)) {
+    await runFreeFireLookup(ctx, text);
+    return;
+  }
+
+  // After the music button, the next message is the search text.
+  if (from && !text.startsWith("/") && musicWaiting.delete(from.id)) {
+    await runMusicSearch(ctx, text);
+    return;
+  }
+
+  // After the XVideos button, the next message is a search name.
+  if (from && !text.startsWith("/") && xvWaiting.delete(from.id)) {
+    await runXvSearch(ctx, text);
+    return;
+  }
+
+  // After a platform and format choice, the next message is a link.
+  if (from && !text.startsWith("/") && dlWaiting.has(from.id)) {
+    const wait = dlWaiting.get(from.id)!;
+    if (isLink(text)) {
+      dlWaiting.delete(from.id);
+      await runDownload(ctx, text, wait.mode);
+      return;
+    }
+    // Audio from YouTube (or another site) can start from a song name.
+    if (wait.mode === "audio" && (wait.site === "youtube" || wait.site === "other")) {
+      dlWaiting.delete(from.id);
+      await runMusicSearch(ctx, text);
+      return;
+    }
+    await sendCard(ctx, dlModeHtml(wait.site, wait.mode), dlModeKeyboard(wait.site));
+    return;
+  }
+
+  // Any link goes to the downloader.
+  if (isLink(text)) {
+    await runDownload(ctx, text);
+    return;
+  }
+
   // The documented syntax is `? <numbers>`, so a leading `?` is the trigger.
   if (text.startsWith("?")) {
     const payload = text.slice(1).trim();
@@ -384,6 +1516,23 @@ bot.on("message:document", async (ctx) => {
     return;
   }
   if (!(await guard(ctx))) return;
+
+  // A file sent after the MP4 to MP3 button goes to the converter.
+  if (from && convWaiting.delete(from.id)) {
+    const doc = ctx.message.document;
+    const name = doc.file_name ?? "video.mp4";
+    const mime = doc.mime_type ?? "";
+    const looksLikeMedia =
+      mime.startsWith("video/") ||
+      mime.startsWith("audio/") ||
+      /\.(mp4|mov|mkv|webm|m4v|avi|m4a|mp3)$/i.test(name);
+    if (looksLikeMedia) {
+      await runConvert(ctx, doc.file_id, name);
+      return;
+    }
+    await sendCard(ctx, quote(`✖ ${t("Send a video file")}`), converterKeyboard());
+    return;
+  }
 
   const doc = ctx.message.document;
   const safeName = (doc.file_name ?? `document-${doc.file_unique_id}`).replace(/[^\w.\- ]+/g, "_");
@@ -431,6 +1580,12 @@ bot.catch((error) => {
 await bot.api
   .setMyCommands([
     { command: "start", description: "Start the bot" },
+    { command: "menu", description: "Open the tool menu" },
+    { command: "mail", description: "Free Gmail address and inbox" },
+    { command: "play", description: "Search and download music" },
+    { command: "ff", description: "Free Fire player profile from a UID" },
+    { command: "dl", description: "Download a video from a link" },
+    { command: "xv", description: "Search XVideos by name" },
     { command: "help", description: "How to use this bot" },
     { command: "check", description: "Alias for ? <numbers>" },
     { command: "broadcast", description: "Send a message to all users/chats" },
