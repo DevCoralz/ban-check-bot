@@ -16,7 +16,7 @@ services:
       - key: CHECKER
         value: wa
       - key: REQUIRED_CHANNELS
-        value: "@theodore_labs,@theodore_labs_backup,@srankempire,@bosscybertech,@kagextech"
+        value: "@srankempire,@kagextech"
       - key: WEBHOOK_SECRET
         generateValue: true
       - key: CHATS_GIST_ID

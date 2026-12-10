@@ -12,15 +12,8 @@ export interface ChannelConfig {
 }
 
 const DEFAULT_CHANNELS: ChannelConfig[] = [
-  { chatId: "@theodore_labs", label: "Theodore Labs", url: "https://t.me/theodore_labs" },
-  {
-    chatId: "@theodore_labs_backup",
-    label: "Theodore Labs Backup",
-    url: "https://t.me/theodore_labs_backup",
-  },
   { chatId: "@srankempire", label: "Srank Empire", url: "https://t.me/srankempire" },
   { chatId: "@kagextech", label: "KageX Tech", url: "https://t.me/kagextech" },
-  { chatId: "@bosscybertech", label: "Boss Cyber Tech", url: "https://t.me/bosscybertech" },
 ];
 
 function parseChannels(raw: string | undefined): ChannelConfig[] {
