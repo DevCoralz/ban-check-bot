@@ -118,6 +118,59 @@ import {
 } from "./downloader.js";
 import { getMail, getPrefs, mailMinutesLeft, putMail, setPrefs, type MailPrefs } from "./tempMailStore.js";
 import { searchVideos, XvError, type XvItem } from "./xvideos.js";
+import { migrate } from "./db.js";
+import {
+  addReferral,
+  claimDaily,
+  coinStats,
+  coinsForNaira,
+  confirmReferral,
+  createProduct,
+  ensureUser,
+  featureLabel,
+  getBalance,
+  getProduct,
+  lastPendingPayment,
+  listAllProducts,
+  listProducts,
+  loadPrices,
+  paymentsEnabled,
+  paystackReady,
+  priceOf,
+  recordPurchase,
+  referralCount,
+  refund,
+  removeProduct,
+  setPaymentsEnabled,
+  setPrice,
+  spend,
+  spendCoins,
+  startPayment,
+  verifyPayment,
+  type ProductFile,
+} from "./billing.js";
+import {
+  adminHtml,
+  adminKeyboard,
+  adminProductsHtml,
+  adminProductsKeyboard,
+  payLinkHtml,
+  payLinkKeyboard,
+  paywallHtml,
+  paywallKeyboard,
+  priceAskHtml,
+  priceAskKeyboard,
+  productFilesHtml,
+  productFilesKeyboard,
+  productNameHtml,
+  productPriceHtml,
+  storeHtml,
+  storeKeyboard,
+  topupHtml,
+  topupKeyboard,
+  walletHtml,
+  walletKeyboard,
+} from "./wallet.js";
 import {
   DEFAULT_VOICE,
   textToSpeech,
@@ -140,6 +193,9 @@ try {
   }
   throw error;
 }
+
+await migrate();
+await loadPrices();
 
 const checker = createChecker(config);
 const bot = new Bot(config.botToken);
@@ -281,7 +337,7 @@ async function showCard(
 
 async function sendMenu(ctx: Context): Promise<void> {
   const caption = menuHtml();
-  const keyboard = menuKeyboard();
+  const keyboard = menuKeyboard(isAdmin(ctx));
   await dropLastCard(ctx);
   if (imageExists(MENU_IMAGE)) {
     const sent = await ctx.replyWithPhoto(new InputFile(MENU_IMAGE), {
@@ -294,6 +350,153 @@ async function sendMenu(ctx: Context): Promise<void> {
   }
   const sent = await ctx.reply(caption, { parse_mode: "HTML", reply_markup: keyboard });
   lastCard.set(sent.chat.id, sent.message_id);
+}
+
+// ---------------------------------------------------------------------------
+// Coins, the wallet, the store and the owner panel
+// ---------------------------------------------------------------------------
+
+function referralLink(username: string | undefined, userId: number): string {
+  return `https://t.me/${username ?? "srankcheck_bot"}?start=ref_${userId}`;
+}
+
+function paystackCallbackUrl(): string {
+  const base = (process.env.WEBHOOK_URL ?? process.env.RENDER_EXTERNAL_URL)?.trim();
+  return base ? `${base.replace(/\/$/, "")}/paystack/callback` : "https://t.me/srankcheck_bot";
+}
+
+function hoursLeft(waitMs: number): string {
+  return `${Math.max(1, Math.ceil(waitMs / 3_600_000))} ${t("h")}`;
+}
+
+/** Pay the inviter once, after the invited user passes the join gate. */
+async function rewardReferral(invitee: number): Promise<void> {
+  try {
+    const paid = await confirmReferral(invitee);
+    if (!paid) return;
+    await bot.api
+      .sendMessage(
+        paid.inviter,
+        [`🎉 <b>${t("You earned")} ${paid.coins} 🪙</b>`, "", t("A friend joined the channels with your link.")].join(
+          "\n",
+        ),
+        { parse_mode: "HTML" },
+      )
+      .catch(() => undefined);
+  } catch (error) {
+    console.warn("Referral payout failed:", error instanceof Error ? error.message : error);
+  }
+}
+
+/** Charge a feature. Returns the paid price, 0 when it is free, -1 when it is too dear. */
+async function bill(ctx: Context, key: string): Promise<number> {
+  const userId = ctx.from?.id;
+  if (userId === undefined || isAdmin(ctx)) return 0;
+  const price = priceOf(key);
+  if (price <= 0) return 0;
+  await ensureUser(userId, ctx.from?.username);
+  const result = await spend(userId, key);
+  if (result.ok) return result.price;
+  await sendCard(ctx, paywallHtml(featureLabel(key), price, result.balance), paywallKeyboard());
+  return -1;
+}
+
+async function giveBack(ctx: Context, amount: number): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId !== undefined && amount > 0) await refund(userId, amount);
+}
+
+async function sendWallet(ctx: Context): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  await ensureUser(userId, ctx.from?.username);
+  const [balance, invited, on] = await Promise.all([
+    getBalance(userId),
+    referralCount(userId),
+    paymentsEnabled(),
+  ]);
+  await showCard(
+    ctx,
+    walletHtml(balance, invited, referralLink(ctx.me.username, userId), on),
+    walletKeyboard(on, isAdmin(ctx)),
+  );
+}
+
+async function sendTopup(ctx: Context): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  const on = (await paymentsEnabled()) && paystackReady();
+  await showCard(ctx, topupHtml(await getBalance(userId), on), topupKeyboard(on));
+}
+
+async function sendStore(ctx: Context): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  const [products, balance] = await Promise.all([listProducts(), getBalance(userId)]);
+  await showCard(ctx, storeHtml(products, balance), storeKeyboard(products));
+}
+
+async function sendAdmin(ctx: Context, note?: string): Promise<void> {
+  if (!isAdmin(ctx)) return;
+  const [on, products, stats] = await Promise.all([
+    paymentsEnabled(),
+    listAllProducts(),
+    coinStats(),
+  ]);
+  const html = adminHtml(on, stats.users, stats.invites, products.length, paystackReady());
+  await showCard(ctx, note ? `${html}\n\n${quote(escapeHtml(note))}` : html, adminKeyboard(on));
+}
+
+async function claimDailyFor(ctx: Context): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  const result = await claimDaily(userId);
+  const message = result.ok
+    ? `🎁 +${result.coins} ${t("coins")}`
+    : `⏳ ${t("Already claimed. Come back in")} ${hoursLeft(result.waitMs)}.`;
+  if (ctx.callbackQuery) {
+    await ctx.answerCallbackQuery({ text: message, show_alert: true }).catch(() => undefined);
+  } else {
+    await ctx.reply(quote(message), { parse_mode: "HTML" });
+  }
+  await sendWallet(ctx);
+}
+
+/** Ask Paystack about one payment and tell the user the result. */
+async function finishPayment(ctx: Context, reference: string): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined || !reference) return;
+  await ctx.answerCallbackQuery({ text: `⏳ ${t("Checking the payment")}…` }).catch(() => undefined);
+  const result = await verifyPayment(reference);
+  const balance = await getBalance(userId);
+  const note = result.ok
+    ? `✅ <b>${t("Payment confirmed")}</b>\n+${result.coins ?? 0} 🪙${result.alreadyPaid ? ` (${t("already added")})` : ""}\n${t("Balance")}: ${balance} 🪙`
+    : `✖ ${escapeHtml(result.error ?? t("The payment is not complete."))}`;
+  await sendCard(ctx, quote(note), walletKeyboard(await paymentsEnabled(), isAdmin(ctx)));
+}
+
+/** The owner is typing a price, a pack name or a pack price. */
+type AdminTask =
+  | { kind: "price"; key: string }
+  | { kind: "product-name" }
+  | { kind: "product-price" };
+
+const adminPending = new Map<number, AdminTask>();
+const productDrafts = new Map<number, { name: string; files: ProductFile[] }>();
+
+/** Save a file the owner sent for a new pack. Returns true when it was used. */
+async function capturePackFile(ctx: Context, file: ProductFile): Promise<boolean> {
+  const from = ctx.from;
+  if (!from || !isAdmin(ctx)) return false;
+  const draft = productDrafts.get(from.id);
+  if (!draft) return false;
+  if (draft.files.length >= 10) {
+    await ctx.reply(quote(`✖ ${t("A pack can hold 10 files. Tap Continue.")}`), { parse_mode: "HTML" });
+    return true;
+  }
+  draft.files.push(file);
+  await showCard(ctx, productFilesHtml(draft.name, draft.files.length), productFilesKeyboard());
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -348,18 +551,28 @@ async function sendJoinPrompt(ctx: Context, photo: boolean): Promise<void> {
 }
 
 async function guard(ctx: Context): Promise<boolean> {
-  if (isAdmin(ctx)) return true;
-
   const from = ctx.from;
+  if (from) {
+    await ensureUser(from.id, from.username).catch((error) => {
+      console.warn("Could not save the user:", error instanceof Error ? error.message : error);
+    });
+  }
+  if (isAdmin(ctx)) return true;
   if (!from) return false;
 
-  if (config.channels.length === 0) return true;
+  if (config.channels.length === 0) {
+    await rewardReferral(from.id);
+    return true;
+  }
 
   const status = await checkMembership(bot.api, config.channels, from.id);
   for (const failure of status.skipped) {
     console.warn(`Skipping join check for ${failure.channel.chatId}: ${failure.error}`);
   }
-  if (status.ok) return true;
+  if (status.ok) {
+    await rewardReferral(from.id);
+    return true;
+  }
 
   await sendJoinPrompt(ctx, true);
   return false;
@@ -543,6 +756,20 @@ bot.command("broadcast", async (ctx) => {
 });
 
 bot.command("start", async (ctx) => {
+  const from = ctx.from;
+  const payload = ctx.match?.trim() ?? "";
+  if (from) {
+    await ensureUser(from.id, from.username);
+    const match = /^(?:ref|refer)[_-]?(\d{3,})$/i.exec(payload);
+    if (match) {
+      const inviter = Number(match[1]);
+      if (Number.isSafeInteger(inviter) && inviter > 0 && inviter !== from.id) {
+        await addReferral(from.id, inviter).catch((error: unknown) => {
+          console.warn("Could not save the referral:", error instanceof Error ? error.message : error);
+        });
+      }
+    }
+  }
   if (!(await guard(ctx))) return;
   await sendMenu(ctx);
 });
@@ -573,7 +800,7 @@ bot.command("mail", async (ctx) => {
 
 bot.callbackQuery("menu", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await showCard(ctx, menuHtml(), menuKeyboard());
+  await showCard(ctx, menuHtml(), menuKeyboard(isAdmin(ctx)));
 });
 
 bot.callbackQuery("menu:check", async (ctx) => {
@@ -621,6 +848,8 @@ bot.callbackQuery("mail:new", async (ctx) => {
   const userId = ctx.from.id;
   await ctx.answerCallbackQuery({ text: `⏳ ${t("Creating a new address")}…` });
   const prefs = getPrefs(userId);
+  const paid = await bill(ctx, "mail");
+  if (paid < 0) return;
   try {
     const address = await mailer.generate(mailKinds(prefs));
     // A new address replaces the old one: its inbox is no longer readable.
@@ -630,6 +859,7 @@ bot.callbackQuery("mail:new", async (ctx) => {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn("Could not generate an address:", message);
+    await giveBack(ctx, paid);
     await sendCard(
       ctx,
       quote(`✖ ${t("Could not create an address")}: ${escapeHtml(message)}`),
@@ -786,6 +1016,9 @@ bot.callbackQuery(/^ff:like:(\d+)$/, async (ctx) => {
     return;
   }
 
+  const paid = await bill(ctx, "like");
+  if (paid < 0) return;
+
   const last = lastLike.get(userId) ?? 0;
   if (Date.now() - last < LIKE_GAP_MS) {
     const wait = Math.ceil((LIKE_GAP_MS - (Date.now() - last)) / 1000);
@@ -835,6 +1068,7 @@ bot.callbackQuery(/^ff:like:(\d+)$/, async (ctx) => {
   } catch (error) {
     const message = error instanceof FreeFireError ? error.message : String(error);
     console.warn("Free Fire likes failed:", message);
+    await giveBack(ctx, paid);
     lastLike.delete(userId);
     await sendCard(
       ctx,
@@ -908,6 +1142,8 @@ bot.callbackQuery(/^music:dl:(\d+)$/, async (ctx) => {
   }
 
   const track = cache.tracks[index]!;
+  const paid = await bill(ctx, "music");
+  if (paid < 0) return;
   await ctx.answerCallbackQuery({ text: `⬇️ ${t("Preparing the file")}…` });
 
   try {
@@ -936,6 +1172,7 @@ bot.callbackQuery(/^music:dl:(\d+)$/, async (ctx) => {
   } catch (error) {
     const message = error instanceof MusicError ? error.message : String(error);
     console.warn("Music download failed:", message);
+    await giveBack(ctx, paid);
     await sendCard(
       ctx,
       quote(`✖ ${t("Could not download the song")}: ${escapeHtml(message)}`),
@@ -1049,6 +1286,7 @@ async function runDownload(
   ctx: Context,
   link: string,
   mode: MediaMode | "any" = "any",
+  alreadyPaid = false,
 ): Promise<void> {
   const userId = ctx.from?.id;
   const url = link.trim();
@@ -1060,6 +1298,10 @@ async function runDownload(
     );
     return;
   }
+
+  const priceKey = mode === "image" ? "dl_image" : mode === "audio" ? "dl_audio" : "dl_video";
+  const paid = alreadyPaid ? 0 : await bill(ctx, priceKey);
+  if (paid < 0) return;
 
   const notice = await ctx.reply(quote(`🔗 ${t("Reading the link")}…`), { parse_mode: "HTML" });
   let result: MediaResult;
@@ -1074,6 +1316,7 @@ async function runDownload(
   } catch (error) {
     const message = error instanceof DownloadError ? error.message : String(error);
     console.warn("Download failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1209,6 +1452,7 @@ async function runDownload(
   } catch (error) {
     const message = error instanceof DownloadError ? error.message : String(error);
     console.warn("Download send failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1222,6 +1466,8 @@ async function runDownload(
 
 /** Convert one sent video file into an MP3 and send it back. */
 async function runConvert(ctx: Context, fileId: string, name: string): Promise<void> {
+  const paid = await bill(ctx, "conv");
+  if (paid < 0) return;
   const notice = await ctx.reply(quote(`🎬 ${t("Making the MP3")}…`), { parse_mode: "HTML" });
   try {
     const file = await ctx.api.getFile(fileId);
@@ -1244,6 +1490,7 @@ async function runConvert(ctx: Context, fileId: string, name: string): Promise<v
   } catch (error) {
     const message = error instanceof DownloadError ? error.message : String(error);
     console.warn("Convert failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1270,6 +1517,9 @@ async function runIp(ctx: Context, text: string): Promise<void> {
     return;
   }
 
+  const paid = await bill(ctx, "ip");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🛰 ${t("Reading the address")}…`), { parse_mode: "HTML" });
   try {
     const info = await ipLookup(value);
@@ -1278,6 +1528,7 @@ async function runIp(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof DevError ? error.message : String(error);
     console.warn("IP lookup failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1302,6 +1553,9 @@ async function runPhone(ctx: Context, text: string): Promise<void> {
     await sendCard(ctx, quote(`✖ ${escapeHtml(clip(message, 140))}`), phonePromptKeyboard());
     return;
   }
+
+  const paid = await bill(ctx, "phone");
+  if (paid < 0) return;
 
   const notice = await ctx.reply(quote(`📱 ${t("Reading the number")}…`), { parse_mode: "HTML" });
   let profile: { name?: string; about?: string; publicProfile: boolean; photo?: string } | undefined;
@@ -1335,6 +1589,9 @@ async function runDns(ctx: Context, text: string): Promise<void> {
     return;
   }
 
+  const paid = await bill(ctx, "dns");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🧭 ${t("Reading the records")}…`), { parse_mode: "HTML" });
   try {
     const info = await dnsLookup(value);
@@ -1343,6 +1600,7 @@ async function runDns(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof DevError ? error.message : String(error);
     console.warn("DNS lookup failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1359,6 +1617,9 @@ async function runWhois(ctx: Context, text: string): Promise<void> {
     return;
   }
 
+  const paid = await bill(ctx, "whois");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🗂 ${t("Reading the domain data")}…`), { parse_mode: "HTML" });
   try {
     const info = await domainLookup(value);
@@ -1367,6 +1628,7 @@ async function runWhois(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof DevError ? error.message : String(error);
     console.warn("Domain lookup failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1383,6 +1645,9 @@ async function runHead(ctx: Context, text: string): Promise<void> {
     return;
   }
 
+  const paid = await bill(ctx, "head");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🛡 ${t("Reading the headers")}…`), { parse_mode: "HTML" });
   try {
     const scan = await headerScan(value);
@@ -1391,6 +1656,7 @@ async function runHead(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof DevError ? error.message : String(error);
     console.warn("Header check failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1409,6 +1675,9 @@ async function runShot(ctx: Context, text: string): Promise<void> {
     return;
   }
 
+  const paid = await bill(ctx, "shot");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🌐 ${t("Taking the picture")}…`), { parse_mode: "HTML" });
   try {
     const png = await websiteShot(url, device);
@@ -1423,6 +1692,7 @@ async function runShot(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof OmegaError ? error.message : String(error);
     console.warn("Screenshot failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1490,6 +1760,9 @@ async function runVoice(ctx: Context, text: string): Promise<void> {
     await sendCard(ctx, voiceHtml(prefs), voiceKeyboard(prefs));
     return;
   }
+  const paid = await bill(ctx, "voice");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🗣 ${t("Making the voice")}…`), { parse_mode: "HTML" });
   try {
     const { mp3, engine, chars } = await textToSpeech(clean, prefs);
@@ -1503,6 +1776,7 @@ async function runVoice(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof VoiceError ? error.message : String(error);
     console.warn("Voice failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1525,6 +1799,9 @@ async function runImage(ctx: Context, text: string): Promise<void> {
     return;
   }
 
+  const paid = await bill(ctx, "img");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🖼 ${t("Making the picture")}…`), { parse_mode: "HTML" });
   try {
     const { jpeg, seed } = await generateImage(prompt, view);
@@ -1539,6 +1816,7 @@ async function runImage(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof CreatorError ? error.message : String(error);
     console.warn("Image failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1557,6 +1835,9 @@ async function runVideo(ctx: Context, text: string): Promise<void> {
     return;
   }
 
+  const paid = await bill(ctx, "vid");
+  if (paid < 0) return;
+
   const notice = await ctx.reply(quote(`🎬 ${t("Making the video")}…`), { parse_mode: "HTML" });
   try {
     const { mp4 } = await generateVideo(prompt, view);
@@ -1572,6 +1853,7 @@ async function runVideo(ctx: Context, text: string): Promise<void> {
   } catch (error) {
     const message = error instanceof CreatorError ? error.message : String(error);
     console.warn("Video failed:", message);
+    await giveBack(ctx, paid);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await sendCard(
       ctx,
@@ -1659,6 +1941,7 @@ bot.callbackQuery(/^(img|vid):r:(square|portrait|landscape)$/, async (ctx) => {
 bot.on("message:video", async (ctx) => {
   const from = ctx.from;
   if (!(await guard(ctx))) return;
+  if (from && (await capturePackFile(ctx, { type: "video", id: ctx.message.video.file_id }))) return;
   if (from && convWaiting.delete(from.id)) {
     await runConvert(ctx, ctx.message.video.file_id, ctx.message.video.file_name ?? "video.mp4");
     return;
@@ -1814,8 +2097,10 @@ bot.callbackQuery(/^xv:dl:(\d+)$/, async (ctx) => {
     await ctx.answerCallbackQuery({ text: t("Search again first"), show_alert: true });
     return;
   }
+  const paid = await bill(ctx, "xv");
+  if (paid < 0) return;
   await ctx.answerCallbackQuery({ text: `⬇️ ${t("Downloading")}…` });
-  await runDownload(ctx, item.url, xvMode.get(userId) ?? "video");
+  await runDownload(ctx, item.url, xvMode.get(userId) ?? "video", true);
 });
 
 bot.command(["xv", "xvideos"], async (ctx) => {
@@ -1950,6 +2235,218 @@ bot.command("check", async (ctx) => {
   await handleNumbers(ctx, payload);
 });
 
+// ---------------------------------------------------------------------------
+// Wallet, daily claim, Paystack top-ups, the store and the owner panel
+// ---------------------------------------------------------------------------
+
+bot.command(["balance", "wallet", "credits"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await sendWallet(ctx);
+});
+
+bot.command(["daily", "claim"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await claimDailyFor(ctx);
+});
+
+bot.command(["refer", "invite"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await sendWallet(ctx);
+});
+
+bot.command("topup", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await sendTopup(ctx);
+});
+
+bot.command("store", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await sendStore(ctx);
+});
+
+bot.command("admin", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.reply(quote(t("This command is for the bot owner only.")), { parse_mode: "HTML" });
+    return;
+  }
+  await sendAdmin(ctx);
+});
+
+bot.callbackQuery("wallet", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await sendWallet(ctx);
+});
+
+bot.callbackQuery("wallet:daily", async (ctx) => {
+  await claimDailyFor(ctx);
+});
+
+bot.callbackQuery("wallet:topup", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await sendTopup(ctx);
+});
+
+bot.callbackQuery(/^pay:go:(\d+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const naira = Number(ctx.match[1] ?? 0);
+  if (![500, 1000, 2500, 5000].includes(naira)) {
+    await ctx.answerCallbackQuery({ text: t("Bad amount"), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery({ text: `⏳ ${t("Opening Paystack")}…` });
+  const started = await startPayment(userId, naira, paystackCallbackUrl());
+  if (!started.url || !started.reference) {
+    await sendCard(
+      ctx,
+      quote(`✖ ${escapeHtml(started.error ?? t("Could not start the payment."))}`),
+      topupKeyboard((await paymentsEnabled()) && paystackReady()),
+    );
+    return;
+  }
+  await showCard(
+    ctx,
+    payLinkHtml(naira, coinsForNaira(naira), started.reference),
+    payLinkKeyboard(started.url, started.reference),
+  );
+});
+
+bot.callbackQuery("pay:verify", async (ctx) => {
+  const reference = await lastPendingPayment(ctx.from.id);
+  if (!reference) {
+    await ctx.answerCallbackQuery({
+      text: t("No pending payment. Pick a pack first."),
+      show_alert: true,
+    });
+    return;
+  }
+  await finishPayment(ctx, reference);
+});
+
+bot.callbackQuery(/^pay:check:(.+)$/, async (ctx) => {
+  await finishPayment(ctx, String(ctx.match[1] ?? ""));
+});
+
+bot.callbackQuery("store", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await sendStore(ctx);
+});
+
+bot.callbackQuery(/^store:buy:(\d+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const product = await getProduct(Number(ctx.match[1] ?? 0));
+  if (!product) {
+    await ctx.answerCallbackQuery({ text: t("This pack is gone."), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery({ text: `⏳ ${t("Opening the pack")}…` });
+  const paid = await spendCoins(userId, product.price);
+  if (!paid.ok) {
+    await sendCard(ctx, paywallHtml(product.name, product.price, paid.balance), paywallKeyboard());
+    return;
+  }
+  await recordPurchase(userId, product.id, product.price);
+  for (const file of product.files) {
+    try {
+      if (file.type === "photo") await ctx.api.sendPhoto(userId, file.id);
+      else if (file.type === "video") await ctx.api.sendVideo(userId, file.id);
+      else if (file.type === "audio") await ctx.api.sendAudio(userId, file.id);
+      else await ctx.api.sendDocument(userId, file.id);
+    } catch (error) {
+      console.warn("Could not send a pack file:", error instanceof Error ? error.message : error);
+    }
+  }
+  await sendCard(
+    ctx,
+    quote(`✅ <b>${escapeHtml(product.name)}</b>\n${t("Unlocked. The files are above.")}`),
+    walletKeyboard(await paymentsEnabled(), isAdmin(ctx)),
+  );
+});
+
+bot.callbackQuery("adm", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  if (!isAdmin(ctx)) return;
+  await sendAdmin(ctx);
+});
+
+bot.callbackQuery("adm:pay", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.answerCallbackQuery({ text: t("Owner only"), show_alert: true });
+    return;
+  }
+  const on = await paymentsEnabled();
+  await setPaymentsEnabled(!on);
+  await ctx.answerCallbackQuery({ text: !on ? `✅ ${t("Payments on")}` : `⛔️ ${t("Payments off")}` });
+  await sendAdmin(ctx);
+});
+
+bot.callbackQuery(/^adm:p:([a-z_]+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.answerCallbackQuery({ text: t("Owner only"), show_alert: true });
+    return;
+  }
+  const key = String(ctx.match[1] ?? "");
+  if (!key) return;
+  adminPending.set(ctx.from.id, { kind: "price", key });
+  await ctx.answerCallbackQuery({ text: `✏️ ${t("Send the new price")}` });
+  await showCard(ctx, priceAskHtml(featureLabel(key), priceOf(key)), priceAskKeyboard(key));
+});
+
+bot.callbackQuery(/^adm:free:([a-z_]+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.answerCallbackQuery({ text: t("Owner only"), show_alert: true });
+    return;
+  }
+  const key = String(ctx.match[1] ?? "");
+  await setPrice(key, 0);
+  await ctx.answerCallbackQuery({ text: `🆓 ${t("Now free")}` });
+  await sendAdmin(ctx, `${featureLabel(key)}: ${t("free")}`);
+});
+
+bot.callbackQuery("adm:add", async (ctx) => {
+  if (!isAdmin(ctx)) {
+    await ctx.answerCallbackQuery({ text: t("Owner only"), show_alert: true });
+    return;
+  }
+  adminPending.set(ctx.from.id, { kind: "product-name" });
+  await ctx.answerCallbackQuery({ text: `➕ ${t("Send the pack name")}` });
+  await showCard(ctx, productNameHtml(), adminKeyboard(await paymentsEnabled()));
+});
+
+bot.callbackQuery("adm:files-done", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  const draft = productDrafts.get(ctx.from.id);
+  if (!draft || draft.files.length === 0) {
+    await ctx.answerCallbackQuery({ text: t("Add at least one file first."), show_alert: true });
+    return;
+  }
+  adminPending.set(ctx.from.id, { kind: "product-price" });
+  await ctx.answerCallbackQuery({ text: `🪙 ${t("Send the price")}` });
+  await showCard(ctx, productPriceHtml(draft.name, draft.files.length), productFilesKeyboard());
+});
+
+bot.callbackQuery("adm:cancel", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  adminPending.delete(ctx.from.id);
+  productDrafts.delete(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: t("Cancelled") });
+  await sendAdmin(ctx);
+});
+
+bot.callbackQuery("adm:list", async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  await ctx.answerCallbackQuery();
+  const products = await listAllProducts();
+  await showCard(ctx, adminProductsHtml(products), adminProductsKeyboard(products));
+});
+
+bot.callbackQuery(/^adm:del:(\d+)$/, async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  await removeProduct(Number(ctx.match[1] ?? 0));
+  await ctx.answerCallbackQuery({ text: `🗑 ${t("Pack removed")}` });
+  const products = await listAllProducts();
+  await showCard(ctx, adminProductsHtml(products), adminProductsKeyboard(products));
+});
+
 bot.callbackQuery("verify_join", async (ctx) => {
   const from = ctx.from;
   const status = await checkMembership(bot.api, config.channels, from.id);
@@ -1968,6 +2465,8 @@ bot.callbackQuery("verify_join", async (ctx) => {
   }
 
   await ctx.answerCallbackQuery({ text: `✅ ${t("Verified")}` });
+  await ensureUser(from.id, from.username);
+  await rewardReferral(from.id);
 
   try {
     if (ctx.callbackQuery.message?.photo) {
@@ -1978,6 +2477,7 @@ bot.callbackQuery("verify_join", async (ctx) => {
   } catch {
     await ctx.reply(verifiedHtml(), { parse_mode: "HTML" });
   }
+  await sendWallet(ctx);
 });
 
 bot.on("message:text", async (ctx) => {
@@ -1992,6 +2492,46 @@ bot.on("message:text", async (ctx) => {
   }
   if (!(await guard(ctx))) return;
   const text = ctx.message.text.trim();
+
+  // The owner is typing a price or a new pack name.
+  if (from && isAdmin(ctx) && !text.startsWith("/")) {
+    const task = adminPending.get(from.id);
+    if (task) {
+      adminPending.delete(from.id);
+      const value = Number(text.replace(/[^\d]/g, ""));
+      if (task.kind === "price") {
+        if (!Number.isFinite(value)) {
+          await sendCard(ctx, quote(`✖ ${t("Send a whole number.")}`), adminKeyboard(await paymentsEnabled()));
+          return;
+        }
+        await setPrice(task.key, value);
+        await sendAdmin(ctx, `${featureLabel(task.key)}: ${value === 0 ? t("free") : `${value} 🪙`}`);
+        return;
+      }
+      if (task.kind === "product-name") {
+        const name = text.slice(0, 60);
+        productDrafts.set(from.id, { name, files: [] });
+        await sendCard(ctx, productFilesHtml(name, 0), productFilesKeyboard());
+        return;
+      }
+      if (task.kind === "product-price") {
+        const draft = productDrafts.get(from.id);
+        if (!draft || !Number.isFinite(value) || value <= 0) {
+          adminPending.set(from.id, { kind: "product-price" });
+          await sendCard(
+            ctx,
+            quote(`✖ ${t("Send a price in coins, more than 0.")}`),
+            productFilesKeyboard(),
+          );
+          return;
+        }
+        const id = await createProduct(draft.name, value, draft.files);
+        productDrafts.delete(from.id);
+        await sendAdmin(ctx, `✅ ${t("Pack saved")}: ${draft.name} (#${id}, ${value} 🪙)`);
+        return;
+      }
+    }
+  }
 
   // After the Free Fire button, the next message is a player UID.
   if (from && !text.startsWith("/") && ffWaiting.delete(from.id)) {
@@ -2116,6 +2656,18 @@ bot.on("message:document", async (ctx) => {
   }
   if (!(await guard(ctx))) return;
 
+  const doc = ctx.message.document;
+  if (
+    from &&
+    (await capturePackFile(ctx, {
+      type: "document",
+      id: doc.file_id,
+      name: doc.file_name ?? undefined,
+    }))
+  ) {
+    return;
+  }
+
   // A file sent after the MP4 to MP3 button goes to the converter.
   if (from && convWaiting.delete(from.id)) {
     const doc = ctx.message.document;
@@ -2133,7 +2685,6 @@ bot.on("message:document", async (ctx) => {
     return;
   }
 
-  const doc = ctx.message.document;
   const safeName = (doc.file_name ?? `document-${doc.file_unique_id}`).replace(/[^\w.\- ]+/g, "_");
   try {
     const file = await ctx.api.getFile(doc.file_id);
@@ -2160,6 +2711,13 @@ bot.on("message:document", async (ctx) => {
 
 bot.on("message", async (ctx) => {
   const from = ctx.from;
+  if (from && isAdmin(ctx)) {
+    const photo = ctx.message.photo?.at(-1);
+    if (photo && (await capturePackFile(ctx, { type: "photo", id: photo.file_id }))) return;
+    if (ctx.message.audio && (await capturePackFile(ctx, { type: "audio", id: ctx.message.audio.file_id }))) {
+      return;
+    }
+  }
   if (from && isAdmin(ctx) && broadcastPending.has(from.id)) {
     broadcastPending.delete(from.id);
     await broadcastMessage(ctx);
@@ -2180,6 +2738,12 @@ await bot.api
   .setMyCommands([
     { command: "start", description: "Start the bot" },
     { command: "menu", description: "Open the tool menu" },
+    { command: "balance", description: "Your coins and invite link" },
+    { command: "daily", description: "Claim your free daily coins" },
+    { command: "refer", description: "Invite friends and earn coins" },
+    { command: "topup", description: "Buy coins with Paystack" },
+    { command: "store", description: "Packs you can unlock with coins" },
+    { command: "admin", description: "Owner: prices and payments" },
     { command: "mail", description: "Free Gmail address and inbox" },
     { command: "play", description: "Search and download music" },
     { command: "ff", description: "Free Fire player profile from a UID" },
@@ -2265,6 +2829,16 @@ if (publicUrl) {
         console.error("Webhook handler error:", error);
         if (!res.headersSent) res.writeHead(500).end("error");
       });
+      return;
+    }
+    if (path === "/paystack/callback") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(
+        "<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+          "<body style=\"font-family:system-ui;padding:32px;text-align:center\">" +
+          "<h2>Payment received</h2><p>Go back to Telegram and tap “Verify payment” to get your coins.</p>" +
+          "</body>",
+      );
       return;
     }
     if (path === "/" || path === "/health") {

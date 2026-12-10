@@ -30,8 +30,10 @@ function button(
   return keyboard;
 }
 
-export function menuKeyboard(): InlineKeyboard {
+export function menuKeyboard(admin = false): InlineKeyboard {
   const keyboard = new InlineKeyboard();
+  button(keyboard, `💰 ${t("Wallet")}`, "wallet", "success");
+  button(keyboard, `🛍 ${t("Store")}`, "store", "primary").row();
   button(keyboard, `🔎 ${t("Check number")}`, "menu:check", "primary").row();
   button(keyboard, `📬 ${t("Gmail generator")}`, "menu:mail", "success").row();
   button(keyboard, `🎵 ${t("Music")}`, "menu:music", "danger").row();
@@ -41,13 +43,18 @@ export function menuKeyboard(): InlineKeyboard {
   button(keyboard, `🗣 ${t("Text to voice")}`, "menu:voice", "primary").row();
   button(keyboard, `🖼 ${t("Image gen")}`, "menu:img", "success");
   button(keyboard, `🎬 ${t("Video gen")}`, "menu:vid", "danger").row();
-  button(keyboard, `🛠 ${t("Dev tools")}`, "menu:dev", "primary");
+  button(keyboard, `🛠 ${t("Dev tools")}`, "menu:dev", "primary").row();
+  if (admin) button(keyboard, `⚙️ ${t("Admin")}`, "adm", "danger");
   return keyboard;
 }
 
 export function menuHtml(): string {
   const inner = [
     `<b>${t("What this bot does")}</b>`,
+    "",
+    `${t("Ban check")} ✅ ${t("free")} · ${t("Free Fire")} ✅ ${t("free")}`,
+    `${t("Every other tool costs coins.")}`,
+    `${t("Get coins with a daily claim, with invites, or with a top up.")}`,
     "",
     `${em("search")} <b>${t("Ban check")}</b>`,
     t("Check if a phone number is banned on WhatsApp."),
@@ -75,7 +82,7 @@ export function menuHtml(): string {
     t("Describe a picture and get it back in the style and size you pick."),
     "",
     `🎬 <b>${t("Video gen")}</b>`,
-    t("Describe a clip and get a 20 second video made of AI scenes."),
+    t("Describe a clip and get an AI video with sound."),
     "",
     `🛠 <b>${t("Dev tools")}</b>`,
     t("IP and phone OSINT, DNS records, domain data, a header check and a website picture."),
