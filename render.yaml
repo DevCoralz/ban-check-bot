@@ -29,3 +29,6 @@ services:
       # Optional fallback voice. The free engine is tried first.
       - key: ELEVENLABS_API_KEY
         sync: false
+      # Optional image key: the free picture service allows one per 45 seconds.
+      - key: POLLINATIONS_API_KEY
+        sync: false

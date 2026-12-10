@@ -48,7 +48,23 @@ import {
   voiceDoneHtml,
   voiceHtml,
   voiceKeyboard,
+  imageDoneHtml,
+  imageHtml,
+  imageKeyboard,
+  videoDoneHtml,
+  videoHtml,
+  videoKeyboard,
+  creatorDoneKeyboard,
+  type CreatorView,
 } from "./menu.js";
+import {
+  CreatorError,
+  generateImage,
+  generateVideo,
+  PROMPT_MAX_CHARS,
+  type ImageRatio,
+  type ImageStyle,
+} from "./creator.js";
 import {
   fetchAudio,
   fetchCover,
@@ -76,7 +92,15 @@ import {
 } from "./downloader.js";
 import { getMail, getPrefs, mailMinutesLeft, putMail, setPrefs, type MailPrefs } from "./tempMailStore.js";
 import { searchVideos, XvError, type XvItem } from "./xvideos.js";
-import { textToSpeech, VoiceError } from "./voice.js";
+import {
+  DEFAULT_VOICE,
+  textToSpeech,
+  VoiceError,
+  type VoiceCharacter,
+  type VoiceGender,
+  type VoiceSettings,
+  type VoiceTone,
+} from "./voice.js";
 import { em } from "./lib/emoji.js";
 
 
@@ -921,6 +945,25 @@ const convWaiting = new Set<number>();
 // Users who pressed the text to voice button and now must send words.
 const voiceWaiting = new Set<number>();
 
+// The voice each user picked: gender, character and tone.
+const voicePrefs = new Map<number, VoiceSettings>();
+
+function prefsOf(userId: number): VoiceSettings {
+  return voicePrefs.get(userId) ?? DEFAULT_VOICE;
+}
+
+// Users who pressed the image or video button and now must send a description.
+const imgWaiting = new Set<number>();
+const vidWaiting = new Set<number>();
+
+// The style and size each user picked for the image and video tools.
+const imgPrefs = new Map<number, CreatorView>();
+const vidPrefs = new Map<number, CreatorView>();
+
+function creatorOf(store: Map<number, CreatorView>, userId: number): CreatorView {
+  return store.get(userId) ?? { style: "photo", ratio: "square" };
+}
+
 // The last link each user sent, so the audio button knows which file to grab.
 const dlCache = new Map<number, { result: MediaResult; source: string; at: number }>();
 const DL_TTL_MS = 15 * 60 * 1000;
@@ -1027,7 +1070,7 @@ async function runDownload(
             { parse_mode: "HTML" },
           )
           .catch(() => undefined);
-        const raw = await fetchMedia(video.url, SPLIT_MAX_BYTES);
+        const raw = await fetchMedia(video.url, SPLIT_MAX_BYTES, video.alt);
         bytes = await toMp3(raw, video.ext || "mp4");
       } else if (result.audio) {
         bytes = await fetchMedia(result.audio, 45 * 1024 * 1024);
@@ -1043,7 +1086,7 @@ async function runDownload(
         ...(thumb ? { thumbnail: new InputFile(thumb, "cover.jpg") } : {}),
       });
     } else if (video) {
-      const bytes = await fetchMedia(video.url, SPLIT_MAX_BYTES);
+      const bytes = await fetchMedia(video.url, SPLIT_MAX_BYTES, video.alt);
       const thumb = await fetchThumb(result.thumbnail);
       if (bytes.length > MAX_BYTES) {
         // Telegram stops at 50 MB, so cut the file and send the parts.
@@ -1181,19 +1224,21 @@ bot.callbackQuery("menu:conv", async (ctx) => {
 
 async function runVoice(ctx: Context, text: string): Promise<void> {
   const clean = text.trim();
+  const userId = ctx.from?.id ?? 0;
+  const prefs = prefsOf(userId);
   if (!clean || isLink(clean)) {
-    await sendCard(ctx, voiceHtml(), voiceKeyboard());
+    await sendCard(ctx, voiceHtml(prefs), voiceKeyboard(prefs));
     return;
   }
   const notice = await ctx.reply(quote(`🗣 ${t("Making the voice")}…`), { parse_mode: "HTML" });
   try {
-    const { mp3, engine, chars } = await textToSpeech(clean);
+    const { mp3, engine, chars } = await textToSpeech(clean, prefs);
     await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
     await ctx.replyWithVoice(new InputFile(mp3, fileName("voice", "mp3")));
     await sendCard(
       ctx,
-      voiceDoneHtml(clean, engine === "free" ? t("free voice") : "ElevenLabs", chars),
-      voiceKeyboard(),
+      voiceDoneHtml(clean, engine === "free" ? t("free voice") : "ElevenLabs", chars, prefs),
+      voiceKeyboard(prefs),
     );
   } catch (error) {
     const message = error instanceof VoiceError ? error.message : String(error);
@@ -1202,7 +1247,76 @@ async function runVoice(ctx: Context, text: string): Promise<void> {
     await sendCard(
       ctx,
       quote(`✖ ${t("Could not make the voice")}: ${escapeHtml(clip(message, 160))}`),
-      voiceKeyboard(),
+      voiceKeyboard(prefs),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Image and video maker
+// ---------------------------------------------------------------------------
+
+async function runImage(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  const view = creatorOf(imgPrefs, userId);
+  const prompt = text.trim().slice(0, PROMPT_MAX_CHARS);
+  if (!prompt || isLink(prompt)) {
+    await sendCard(ctx, imageHtml(view), imageKeyboard(view));
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🖼 ${t("Making the picture")}…`), { parse_mode: "HTML" });
+  try {
+    const { jpeg, seed } = await generateImage(prompt, view);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await dropLastCard(ctx);
+    const sent = await ctx.replyWithPhoto(new InputFile(jpeg, "picture.jpg"), {
+      caption: imageDoneHtml(prompt, view, seed),
+      parse_mode: "HTML",
+      reply_markup: creatorDoneKeyboard("img"),
+    });
+    lastCard.set(sent.chat.id, sent.message_id);
+  } catch (error) {
+    const message = error instanceof CreatorError ? error.message : String(error);
+    console.warn("Image failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not make the picture")}: ${escapeHtml(clip(message, 160))}`),
+      imageKeyboard(view),
+    );
+  }
+}
+
+async function runVideo(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  const view = creatorOf(vidPrefs, userId);
+  const prompt = text.trim().slice(0, PROMPT_MAX_CHARS);
+  if (!prompt || isLink(prompt)) {
+    await sendCard(ctx, videoHtml(view), videoKeyboard(view));
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🎬 ${t("Making the video")}…`), { parse_mode: "HTML" });
+  try {
+    const { mp4, scenes } = await generateVideo(prompt, view);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await dropLastCard(ctx);
+    const sent = await ctx.replyWithVideo(new InputFile(mp4, "video.mp4"), {
+      caption: videoDoneHtml(prompt, view, scenes),
+      parse_mode: "HTML",
+      reply_markup: creatorDoneKeyboard("vid"),
+      supports_streaming: true,
+    });
+    lastCard.set(sent.chat.id, sent.message_id);
+  } catch (error) {
+    const message = error instanceof CreatorError ? error.message : String(error);
+    console.warn("Video failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not make the video")}: ${escapeHtml(clip(message, 160))}`),
+      videoKeyboard(view),
     );
   }
 }
@@ -1210,7 +1324,76 @@ async function runVoice(ctx: Context, text: string): Promise<void> {
 bot.callbackQuery("menu:voice", async (ctx) => {
   voiceWaiting.add(ctx.from.id);
   await ctx.answerCallbackQuery({ text: `🗣 ${t("Send the words")}` });
-  await showCard(ctx, voiceHtml(), voiceKeyboard());
+  const prefs = prefsOf(ctx.from.id);
+  await showCard(ctx, voiceHtml(prefs), voiceKeyboard(prefs));
+});
+
+bot.callbackQuery(/^voice:g:(female|male|deep)$/, async (ctx) => {
+  const prefs: VoiceSettings = { ...prefsOf(ctx.from.id), gender: ctx.match[1] as VoiceGender };
+  voicePrefs.set(ctx.from.id, prefs);
+  voiceWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, voiceHtml(prefs), voiceKeyboard(prefs));
+});
+
+bot.callbackQuery(/^voice:c:(none|trump|spongebob|robot|narrator|kid)$/, async (ctx) => {
+  const character = ctx.match[1] as VoiceCharacter;
+  const prefs: VoiceSettings = { ...prefsOf(ctx.from.id), character };
+  voicePrefs.set(ctx.from.id, prefs);
+  voiceWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, voiceHtml(prefs), voiceKeyboard(prefs));
+});
+
+bot.callbackQuery(/^voice:t:(normal|calm|excited|whisper|angry)$/, async (ctx) => {
+  const tone = ctx.match[1] as VoiceTone;
+  const prefs: VoiceSettings = { ...prefsOf(ctx.from.id), tone };
+  voicePrefs.set(ctx.from.id, prefs);
+  voiceWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, voiceHtml(prefs), voiceKeyboard(prefs));
+});
+
+bot.callbackQuery("menu:img", async (ctx) => {
+  imgWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🖼 ${t("Send the description")}` });
+  const view = creatorOf(imgPrefs, ctx.from.id);
+  await showCard(ctx, imageHtml(view), imageKeyboard(view));
+});
+
+bot.callbackQuery("menu:vid", async (ctx) => {
+  vidWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🎬 ${t("Send the description")}` });
+  const view = creatorOf(vidPrefs, ctx.from.id);
+  await showCard(ctx, videoHtml(view), videoKeyboard(view));
+});
+
+bot.callbackQuery(/^(img|vid):s:(photo|anime|3d|cyber|cartoon|painting)$/, async (ctx) => {
+  const tool = ctx.match[1] as "img" | "vid";
+  const store = tool === "img" ? imgPrefs : vidPrefs;
+  const view: CreatorView = { ...creatorOf(store, ctx.from.id), style: ctx.match[2] as ImageStyle };
+  store.set(ctx.from.id, view);
+  (tool === "img" ? imgWaiting : vidWaiting).add(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(
+    ctx,
+    tool === "img" ? imageHtml(view) : videoHtml(view),
+    tool === "img" ? imageKeyboard(view) : videoKeyboard(view),
+  );
+});
+
+bot.callbackQuery(/^(img|vid):r:(square|portrait|landscape)$/, async (ctx) => {
+  const tool = ctx.match[1] as "img" | "vid";
+  const store = tool === "img" ? imgPrefs : vidPrefs;
+  const view: CreatorView = { ...creatorOf(store, ctx.from.id), ratio: ctx.match[2] as ImageRatio };
+  store.set(ctx.from.id, view);
+  (tool === "img" ? imgWaiting : vidWaiting).add(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(
+    ctx,
+    tool === "img" ? imageHtml(view) : videoHtml(view),
+    tool === "img" ? imageKeyboard(view) : videoKeyboard(view),
+  );
 });
 
 bot.on("message:video", async (ctx) => {
@@ -1504,6 +1687,18 @@ bot.on("message:text", async (ctx) => {
   // After the voice button, the next message is the words to speak.
   if (from && !text.startsWith("/") && voiceWaiting.delete(from.id)) {
     await runVoice(ctx, text);
+    return;
+  }
+
+  // After the image button, the next message is the picture description.
+  if (from && !text.startsWith("/") && imgWaiting.delete(from.id)) {
+    await runImage(ctx, text);
+    return;
+  }
+
+  // After the video button, the next message is the clip description.
+  if (from && !text.startsWith("/") && vidWaiting.delete(from.id)) {
+    await runVideo(ctx, text);
     return;
   }
 

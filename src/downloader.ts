@@ -34,6 +34,8 @@ export class DownloadError extends Error {}
 export interface MediaItem {
   kind: "video" | "image";
   url: string;
+  /** Other links to the same file, tried when the first one refuses. */
+  alt?: string[];
   ext: string;
   width?: number;
   height?: number;
@@ -420,6 +422,7 @@ interface TikwmBody {
   msg?: string;
   data?: {
     title?: string;
+    id?: string;
     play?: string;
     hdplay?: string;
     wmplay?: string;
@@ -439,23 +442,76 @@ function absolute(url: string | undefined): string {
   return `https://www.tikwm.com${url}`;
 }
 
-async function resolveTikTok(url: string): Promise<MediaResult> {
+/** Follow a vm.tiktok.com short link to the full post link. */
+async function expandShortLink(url: string): Promise<string> {
+  if (!/^https?:\/\/(vm|vt)\.tiktok\.com\//i.test(url)) return url;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
-  let body: TikwmBody;
+  const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await fetch(
-      `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`,
-      { signal: controller.signal, headers: { accept: "application/json" } },
-    );
-    if (!response.ok) throw new DownloadError(`TikTok service returned HTTP ${response.status}.`);
-    body = (await response.json()) as TikwmBody;
-  } catch (error) {
-    if (error instanceof DownloadError) throw error;
-    throw new DownloadError("The TikTok service did not answer.");
+    const response = await fetch(url, {
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        "user-agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+      },
+    });
+    return response.url || url;
+  } catch {
+    return url;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Ask tikwm for the media links. The GET call is tried first, then a POST. */
+async function tikwmLookup(link: string): Promise<TikwmBody | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 40_000);
+  const headers = {
+    accept: "application/json",
+    "user-agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+  };
+  try {
+    const get = await fetch(
+      `https://www.tikwm.com/api/?url=${encodeURIComponent(link)}&hd=1`,
+      { signal: controller.signal, headers },
+    );
+    if (get.ok) {
+      const body = (await get.json()) as TikwmBody;
+      if (body.code === 0 && body.data) return body;
+    }
+
+    const post = await fetch("https://www.tikwm.com/api/", {
+      method: "POST",
+      signal: controller.signal,
+      headers: { ...headers, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ url: link, hd: "1" }).toString(),
+    });
+    if (!post.ok) return undefined;
+    return (await post.json()) as TikwmBody;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Stable file links tikwm serves for one post, used when the signed link fails. */
+function tikwmFallbacks(id: string | undefined): string[] {
+  if (!id) return [];
+  return [
+    `https://www.tikwm.com/video/media/hdplay/${id}.mp4`,
+    `https://www.tikwm.com/video/media/play/${id}.mp4`,
+  ];
+}
+
+async function resolveTikTok(url: string): Promise<MediaResult> {
+  const full = await expandShortLink(url);
+  let body = await tikwmLookup(full);
+  if ((!body || body.code !== 0) && full !== url) body = await tikwmLookup(url);
+  if (!body) throw new DownloadError("The TikTok service did not answer.");
 
   const data = body.data;
   if (body.code !== 0 || !data) {
@@ -490,6 +546,9 @@ async function resolveTikTok(url: string): Promise<MediaResult> {
       {
         kind: "video",
         url: video,
+        alt: [absolute(data.play), absolute(data.wmplay), ...tikwmFallbacks(data.id)].filter(
+          (item) => item.length > 0 && item !== video,
+        ),
         ext: "mp4",
         size: data.hdplay ? (data.hd_size ?? data.size) : data.size,
       },
@@ -716,37 +775,63 @@ export async function resolve(url: string): Promise<MediaResult> {
   throw new DownloadError(message);
 }
 
-/** Fetch the file bytes for one media item. */
-export async function fetchMedia(url: string, maxBytes = MAX_BYTES): Promise<Buffer> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180_000);
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        // Some CDNs answer only with a normal browser user agent.
-        "user-agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-        accept: "*/*",
-        referer: "https://www.tiktok.com/",
-      },
-    });
-    if (!response.ok) throw new DownloadError(`The file host returned HTTP ${response.status}.`);
-    // Stop before a huge file fills the memory.
-    const length = Number(response.headers.get("content-length") ?? 0);
-    if (length > maxBytes) throw new DownloadError("The file is too big for Telegram.");
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0) throw new DownloadError("The file is empty.");
-    if (bytes.length > maxBytes) {
-      throw new DownloadError("The file is too big for Telegram.");
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+
+/**
+ * Header sets to try on a file host. TikTok CDNs answer some requests with a
+ * 403 when the referer is wrong, so the same link is tried without it too.
+ */
+const HEADER_SETS: Array<Record<string, string>> = [
+  { "user-agent": BROWSER_UA, accept: "*/*", referer: "https://www.tiktok.com/" },
+  { "user-agent": BROWSER_UA, accept: "*/*" },
+  { "user-agent": "com.zhiliaoapp.musically/2023408030 (Linux; U; Android 13)", accept: "*/*" },
+];
+
+/** Fetch the file bytes for one media item. `alts` are tried when a link fails. */
+export async function fetchMedia(
+  url: string,
+  maxBytes = MAX_BYTES,
+  alts: string[] = [],
+): Promise<Buffer> {
+  let lastError: Error = new DownloadError("The file did not download.");
+
+  for (const link of [url, ...alts]) {
+    for (const headers of HEADER_SETS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 180_000);
+      try {
+        const response = await fetch(link, { signal: controller.signal, headers });
+        if (!response.ok) {
+          lastError = new DownloadError(`The file host returned HTTP ${response.status}.`);
+          continue;
+        }
+        // Stop before a huge file fills the memory.
+        const length = Number(response.headers.get("content-length") ?? 0);
+        if (length > maxBytes) throw new DownloadError("The file is too big for Telegram.");
+        const bytes = Buffer.from(await response.arrayBuffer());
+        if (bytes.length === 0) {
+          lastError = new DownloadError("The file is empty.");
+          continue;
+        }
+        if (bytes.length > maxBytes) throw new DownloadError("The file is too big for Telegram.");
+        // An HTML error page is not the file we asked for.
+        if (bytes[0] === 0x3c) {
+          lastError = new DownloadError("The file host sent a page instead of the file.");
+          continue;
+        }
+        return bytes;
+      } catch (error) {
+        if (error instanceof DownloadError && /too big/.test(error.message)) throw error;
+        lastError = error instanceof Error ? error : new DownloadError(String(error));
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    return bytes;
-  } catch (error) {
-    if (error instanceof DownloadError) throw error;
-    throw new DownloadError("The file did not download.");
-  } finally {
-    clearTimeout(timer);
   }
+
+  if (lastError instanceof DownloadError) throw lastError;
+  throw new DownloadError("The file did not download.");
 }
 
 /** Fetch the audio of a video, when the engine gave a link. */

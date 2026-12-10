@@ -1,8 +1,68 @@
 // Text to speech. Two engines: a free one that needs no account, and
 // ElevenLabs as the fallback when the bot owner sets ELEVENLABS_API_KEY.
+// Each user picks a gender, a character and a tone; ffmpeg shifts the pitch
+// and the speed of the voice to sound like that pick.
 // Nothing is stored on disk; the audio goes straight back to the chat.
 
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { findFfmpeg } from "./creator.js";
+
+const exec = promisify(execFile);
+
 export class VoiceError extends Error {}
+
+export type VoiceGender = "female" | "male" | "deep";
+export type VoiceCharacter = "none" | "trump" | "spongebob" | "robot" | "narrator" | "kid";
+export type VoiceTone = "normal" | "calm" | "excited" | "whisper" | "angry";
+
+export interface VoiceSettings {
+  gender: VoiceGender;
+  character: VoiceCharacter;
+  tone: VoiceTone;
+}
+
+export const DEFAULT_VOICE: VoiceSettings = {
+  gender: "female",
+  character: "none",
+  tone: "normal",
+};
+
+/** Pitch and speed each pick adds to the voice. */
+const GENDER_PITCH: Record<VoiceGender, number> = { female: 1.05, male: 0.88, deep: 0.76 };
+const CHARACTER_PITCH: Record<VoiceCharacter, number> = {
+  none: 1,
+  trump: 0.85,
+  spongebob: 1.45,
+  robot: 0.96,
+  narrator: 0.9,
+  kid: 1.3,
+};
+const CHARACTER_SPEED: Record<VoiceCharacter, number> = {
+  none: 1,
+  trump: 0.97,
+  spongebob: 1.04,
+  robot: 0.95,
+  narrator: 0.93,
+  kid: 1.02,
+};
+const TONE_SPEED: Record<VoiceTone, number> = {
+  normal: 1,
+  calm: 0.92,
+  excited: 1.15,
+  whisper: 0.9,
+  angry: 1.12,
+};
+const TONE_VOLUME: Record<VoiceTone, number> = {
+  normal: 1,
+  calm: 1,
+  excited: 1.12,
+  whisper: 0.7,
+  angry: 1.2,
+};
 
 /** Longest text one request may send. */
 export const VOICE_MAX_CHARS = 1200;
@@ -105,25 +165,91 @@ async function elevenSpeech(text: string, key: string): Promise<Buffer> {
   return bytes;
 }
 
+/** The ffmpeg filter that turns the plain voice into the user's pick. */
+export function voiceFilter(settings: VoiceSettings): string {
+  const pitch = GENDER_PITCH[settings.gender] * CHARACTER_PITCH[settings.character];
+  const speed = CHARACTER_SPEED[settings.character] * TONE_SPEED[settings.tone];
+  const volume = TONE_VOLUME[settings.tone];
+  const parts = [
+    "aresample=44100",
+    `asetrate=${Math.round(44100 * pitch)}`,
+    "aresample=44100",
+    `atempo=${Math.min(1.4, Math.max(0.7, speed)).toFixed(2)}`,
+  ];
+  // The robot gets a flat, ringing voice.
+  if (settings.character === "robot") parts.push("aecho=0.8:0.9:40:0.3");
+  if (settings.tone === "whisper") parts.push("highpass=f=300", "lowpass=f=7000");
+  if (volume !== 1) parts.push(`volume=${volume.toFixed(2)}`);
+  return parts.join(",");
+}
+
+/** Apply the pitch and speed picks to an MP3 file, when ffmpeg is present. */
+async function applyVoice(settings: VoiceSettings, mp3: Buffer): Promise<Buffer> {
+  const binary = findFfmpeg();
+  const plain =
+    settings.gender === "female" &&
+    settings.character === "none" &&
+    settings.tone === "normal";
+  if (!binary || plain) return mp3;
+
+  const dir = await mkdtemp(join(tmpdir(), "voice-"));
+  const input = join(dir, "in.mp3");
+  const output = join(dir, "out.mp3");
+  try {
+    await writeFile(input, mp3);
+    await exec(
+      binary,
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        input,
+        "-af",
+        voiceFilter(settings),
+        "-c:a",
+        "libmp3lame",
+        "-b:a",
+        "128k",
+        output,
+      ],
+      { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
+    );
+    const bytes = await readFile(output);
+    return bytes.length > 0 ? bytes : mp3;
+  } catch (error) {
+    console.warn("Voice effect failed:", String(error).slice(0, 200));
+    return mp3;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /**
  * Speak the text. The free engine goes first and ElevenLabs is the fallback,
  * so the tool works with no account and gets better when a key is present.
  */
-export async function textToSpeech(text: string): Promise<VoiceResult> {
+export async function textToSpeech(
+  text: string,
+  settings: VoiceSettings = DEFAULT_VOICE,
+): Promise<VoiceResult> {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean) throw new VoiceError("Send the words to speak.");
   const body = clean.slice(0, VOICE_MAX_CHARS);
 
   let freeError: string | undefined;
   try {
-    return { mp3: await freeSpeech(body), engine: "free", chars: body.length };
+    const mp3 = await applyVoice(settings, await freeSpeech(body));
+    return { mp3, engine: "free", chars: body.length };
   } catch (error) {
     freeError = error instanceof Error ? error.message : String(error);
   }
 
   const key = elevenKey();
   if (key) {
-    return { mp3: await elevenSpeech(body, key), engine: "elevenlabs", chars: body.length };
+    const mp3 = await applyVoice(settings, await elevenSpeech(body, key));
+    return { mp3, engine: "elevenlabs", chars: body.length };
   }
 
   throw new VoiceError(

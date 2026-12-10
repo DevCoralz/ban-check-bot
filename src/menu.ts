@@ -7,6 +7,9 @@ import type { Track } from "./appleMusic.js";
 import type { FreeFireProfile } from "./freeFire.js";
 import type { XvItem } from "./xvideos.js";
 import type { MediaMode } from "./downloader.js";
+import type { ImageRatio, ImageStyle } from "./creator.js";
+import { RATIO_LABEL, STYLE_LABEL } from "./creator.js";
+import type { VoiceCharacter, VoiceGender, VoiceSettings, VoiceTone } from "./voice.js";
 import type { LikeSummary } from "./freeFireLikes.js";
 import type { MailAccount, MailPrefs } from "./tempMailStore.js";
 import { box, escapeHtml, quote, tinyCaps as t } from "./lib/tinycaps.js";
@@ -34,7 +37,9 @@ export function menuKeyboard(): InlineKeyboard {
   button(keyboard, `🎮 ${t("Free Fire")}`, "menu:ff", "primary");
   button(keyboard, `📥 ${t("Downloader")}`, "menu:dl", "success").row();
   button(keyboard, `🎬 ${t("MP4 to MP3")}`, "menu:conv", "danger").row();
-  button(keyboard, `🗣 ${t("Text to voice")}`, "menu:voice", "primary");
+  button(keyboard, `🗣 ${t("Text to voice")}`, "menu:voice", "primary").row();
+  button(keyboard, `🖼 ${t("Image gen")}`, "menu:img", "success");
+  button(keyboard, `🎬 ${t("Video gen 20s")}`, "menu:vid", "danger");
   return keyboard;
 }
 
@@ -62,7 +67,13 @@ export function menuHtml(): string {
     t("Turn a video file into an MP3 audio file."),
     "",
     `🗣 <b>${t("Text to voice")}</b>`,
-    t("Send words and get a voice note that speaks them."),
+    t("Send words and get a voice note. Pick the gender, the character and the tone first."),
+    "",
+    `🖼 <b>${t("Image gen")}</b>`,
+    t("Describe a picture and get it back in the style and size you pick."),
+    "",
+    `🎬 <b>${t("Video gen 20s")}</b>`,
+    t("Describe a clip and get a 20 second video made of AI scenes."),
     "",
     `<i>${t("Choose a tool below.")}</i>`,
   ].join("\n");
@@ -529,43 +540,229 @@ export function converterKeyboard(): InlineKeyboard {
 // Text to voice
 // ---------------------------------------------------------------------------
 
-/** Ask the user to send the words to speak. */
-export function voiceHtml(): string {
+/** Ask the user to pick a voice, then send the words. */
+export function voiceHtml(settings: VoiceSettings): string {
   const inner = [
     `<b>${t("Text to voice")}</b>`,
     "",
-    t("Send the words in a message. The bot sends back a voice note that speaks them."),
-    "<code>? Hello, this is my bot.</code>",
+    t("Pick the voice below, then send the words in a message."),
     "",
-    `<b>${t("Say the language")}</b>`,
-    t("The voice reads English by default. Write the words in the language you want."),
+    `<b>${t("Your voice")}</b>`,
+    `${t("Gender")}: ${t(GENDER_LABEL[settings.gender])}`,
+    `${t("Character")}: ${t(CHARACTER_LABEL[settings.character])}`,
+    `${t("Tone")}: ${t(TONE_LABEL[settings.tone])}`,
     "",
     `<i>${t("Up to 1200 letters in one message.")}</i>`,
-    `<i>${t("No line break is needed. Just send the text.")}</i>`,
+    `<i>${t("Tap a pick again to go back to the plain voice.")}</i>`,
   ].join("\n");
 
   return [`🗣 <b>${t("Text to voice")}</b>`, "", quote(box(inner))].join("\n");
 }
 
-export function voiceKeyboard(): InlineKeyboard {
+const GENDER_LABEL: Record<VoiceGender, string> = {
+  female: "Female",
+  male: "Male",
+  deep: "Deep voice",
+};
+
+const CHARACTER_LABEL: Record<VoiceCharacter, string> = {
+  none: "No character",
+  trump: "Trump",
+  spongebob: "SpongeBob",
+  robot: "Robot",
+  narrator: "Narrator",
+  kid: "Kid",
+};
+
+const TONE_LABEL: Record<VoiceTone, string> = {
+  normal: "Normal",
+  calm: "Calm",
+  excited: "Excited",
+  whisper: "Whisper",
+  angry: "Angry",
+};
+
+export function voiceKeyboard(settings: VoiceSettings): InlineKeyboard {
   const keyboard = new InlineKeyboard();
-  button(keyboard, `🔁 ${t("Another text")}`, "menu:voice", "success");
-  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  const mark = (on: boolean): string => (on ? "✅" : "▫️");
+
+  button(keyboard, `${mark(settings.gender === "female")} 👩 ${t("Female")}`, "voice:g:female", "primary");
+  button(keyboard, `${mark(settings.gender === "male")} 👨 ${t("Male")}`, "voice:g:male", "success");
+  button(keyboard, `${mark(settings.gender === "deep")} 🎙 ${t("Deep")}`, "voice:g:deep", "danger").row();
+
+  button(keyboard, `${mark(settings.character === "trump")} 🇺🇸 ${t("Trump")}`, "voice:c:trump", "primary");
+  button(keyboard, `${mark(settings.character === "spongebob")} 🧽 ${t("SpongeBob")}`, "voice:c:spongebob", "success");
+  button(keyboard, `${mark(settings.character === "robot")} 🤖 ${t("Robot")}`, "voice:c:robot", "danger").row();
+  button(keyboard, `${mark(settings.character === "narrator")} 📖 ${t("Narrator")}`, "voice:c:narrator", "primary");
+  button(keyboard, `${mark(settings.character === "kid")} 🧒 ${t("Kid")}`, "voice:c:kid", "success");
+  button(keyboard, `${mark(settings.character === "none")} 🚫 ${t("None")}`, "voice:c:none", "danger").row();
+
+  button(keyboard, `${mark(settings.tone === "normal")} 😐 ${t("Normal")}`, "voice:t:normal", "primary");
+  button(keyboard, `${mark(settings.tone === "calm")} 😌 ${t("Calm")}`, "voice:t:calm", "success");
+  button(keyboard, `${mark(settings.tone === "excited")} 🤩 ${t("Excited")}`, "voice:t:excited", "danger").row();
+  button(keyboard, `${mark(settings.tone === "whisper")} 🤫 ${t("Whisper")}`, "voice:t:whisper", "primary");
+  button(keyboard, `${mark(settings.tone === "angry")} 😠 ${t("Angry")}`, "voice:t:angry", "danger").row();
+
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "success");
   return keyboard;
 }
 
 /** Card shown after a voice note is sent. */
-export function voiceDoneHtml(text: string, engine: string, chars: number): string {
+export function voiceDoneHtml(
+  text: string,
+  engine: string,
+  chars: number,
+  settings: VoiceSettings,
+): string {
   const inner = [
     `<b>${t("Voice ready")}</b>`,
     "",
     `<blockquote>${escapeHtml(text.length > 160 ? `${text.slice(0, 159)}…` : text)}</blockquote>`,
     "",
+    `${t("Gender")}: ${t(GENDER_LABEL[settings.gender])}`,
+    `${t("Character")}: ${t(CHARACTER_LABEL[settings.character])}`,
+    `${t("Tone")}: ${t(TONE_LABEL[settings.tone])}`,
     `${t("Letters")}: <b>${chars}</b>`,
     `${t("Engine")}: <b>${escapeHtml(engine)}</b>`,
   ].join("\n");
 
   return [`🗣 <b>${t("Text to voice")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Image and video maker
+// ---------------------------------------------------------------------------
+
+export interface CreatorView {
+  style: ImageStyle;
+  ratio: ImageRatio;
+}
+
+const STYLE_ICON: Record<ImageStyle, string> = {
+  photo: "📷",
+  anime: "🌸",
+  "3d": "🧊",
+  cyber: "🌃",
+  cartoon: "🎨",
+  painting: "🖌",
+};
+
+const RATIO_ICON: Record<ImageRatio, string> = {
+  square: "⬜",
+  portrait: "📱",
+  landscape: "🖥",
+};
+
+function styleButtons(keyboard: InlineKeyboard, view: CreatorView, prefix: string): void {
+  const styles: ImageStyle[] = ["photo", "anime", "3d", "cyber", "cartoon", "painting"];
+  const colors: ButtonStyle[] = ["primary", "success", "danger"];
+  styles.forEach((style, index) => {
+    const mark = view.style === style ? "✅" : "▫️";
+    button(keyboard, `${mark} ${STYLE_ICON[style]} ${t(STYLE_LABEL[style])}`, `${prefix}:s:${style}`, colors[index % 3]!);
+    if (index % 3 === 2) keyboard.row();
+  });
+}
+
+function ratioButtons(keyboard: InlineKeyboard, view: CreatorView, prefix: string): void {
+  const ratios: ImageRatio[] = ["square", "portrait", "landscape"];
+  const colors: ButtonStyle[] = ["primary", "success", "danger"];
+  ratios.forEach((ratio, index) => {
+    const mark = view.ratio === ratio ? "✅" : "▫️";
+    button(keyboard, `${mark} ${RATIO_ICON[ratio]} ${t(RATIO_LABEL[ratio])}`, `${prefix}:r:${ratio}`, colors[index]!);
+  });
+  keyboard.row();
+}
+
+/** Ask for a picture description after the style and size are picked. */
+export function imageHtml(view: CreatorView): string {
+  const inner = [
+    `<b>${t("Image gen")}</b>`,
+    "",
+    t("Pick a style and a size, then send the description of the picture."),
+    "<code>? a lion in the rain, neon city behind</code>",
+    "",
+    `<b>${t("Your picks")}</b>`,
+    `${t("Style")}: ${t(STYLE_LABEL[view.style])}`,
+    `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
+    "",
+    `<i>${t("Up to 400 letters. The picture comes in about 10 seconds.")}</i>`,
+  ].join("\n");
+
+  return [`🖼 <b>${t("Image gen")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function imageKeyboard(view: CreatorView): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  styleButtons(keyboard, view, "img");
+  ratioButtons(keyboard, view, "img");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+/** Ask for a clip description after the style and size are picked. */
+export function videoHtml(view: CreatorView): string {
+  const inner = [
+    `<b>${t("Video gen 20s")}</b>`,
+    "",
+    t("Pick a style and a size, then send the description of the clip."),
+    "<code>? a motorbike riding through a desert at sunset</code>",
+    "",
+    `<b>${t("Your picks")}</b>`,
+    `${t("Style")}: ${t(STYLE_LABEL[view.style])}`,
+    `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
+    "",
+    `<b>${t("How it is made")}</b>`,
+    t("The bot makes 5 AI scenes and joins them into 20 seconds of video."),
+    "",
+    `<i>${t("It takes about a minute. The clip has no sound.")}</i>`,
+  ].join("\n");
+
+  return [`🎬 <b>${t("Video gen 20s")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function videoKeyboard(view: CreatorView): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  styleButtons(keyboard, view, "vid");
+  ratioButtons(keyboard, view, "vid");
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+/** Card shown above/after the picture. */
+export function imageDoneHtml(prompt: string, view: CreatorView, seed: number): string {
+  const inner = [
+    `<b>${t("Picture ready")}</b>`,
+    "",
+    `<blockquote>${escapeHtml(short(prompt, 200))}</blockquote>`,
+    `${t("Style")}: ${t(STYLE_LABEL[view.style])}`,
+    `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
+    `${t("Seed")}: <code>${seed}</code>`,
+  ].join("\n");
+
+  return [`🖼 <b>${t("Image gen")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+/** Card shown after the video. */
+export function videoDoneHtml(prompt: string, view: CreatorView, scenes: number): string {
+  const inner = [
+    `<b>${t("Video ready")}</b>`,
+    "",
+    `<blockquote>${escapeHtml(short(prompt, 200))}</blockquote>`,
+    `${t("Style")}: ${t(STYLE_LABEL[view.style])}`,
+    `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
+    `${t("Length")}: ${t("20 seconds")}`,
+    `${t("Scenes")}: ${scenes}`,
+  ].join("\n");
+
+  return [`🎬 <b>${t("Video gen 20s")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+/** Buttons that stay under a finished picture or video. */
+export function creatorDoneKeyboard(tool: "img" | "vid"): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another one")}`, tool === "img" ? "menu:img" : "menu:vid", "success").row();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "primary");
+  return keyboard;
 }
 
 /** Ask for a name to search on XVideos. */
