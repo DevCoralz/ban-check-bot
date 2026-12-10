@@ -339,7 +339,8 @@ async function sendMenu(ctx: Context): Promise<void> {
   const caption = menuHtml();
   const keyboard = menuKeyboard(isAdmin(ctx));
   await dropLastCard(ctx);
-  if (imageExists(MENU_IMAGE)) {
+  // Telegram allows 1024 characters under a photo.
+  if (imageExists(MENU_IMAGE) && caption.length <= 1000) {
     const sent = await ctx.replyWithPhoto(new InputFile(MENU_IMAGE), {
       caption,
       parse_mode: "HTML",
