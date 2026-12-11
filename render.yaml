@@ -32,12 +32,9 @@ services:
       # Optional image key: the free picture service allows one per 45 seconds.
       - key: POLLINATIONS_API_KEY
         sync: false
-      # Coins database. Without these the credits live in the container and
+      # Invite database. Without these the invites live in the container and
       # reset on every deploy. Turso gives a free SQLite database.
       - key: TURSO_DATABASE_URL
         sync: false
       - key: TURSO_AUTH_TOKEN
-        sync: false
-      # Top-ups. Without this key the bot says payments are not set up.
-      - key: PAYSTACK_SECRET_KEY
         sync: false

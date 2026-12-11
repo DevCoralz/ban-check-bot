@@ -30,10 +30,8 @@ function button(
   return keyboard;
 }
 
-export function menuKeyboard(admin = false): InlineKeyboard {
+export function menuKeyboard(): InlineKeyboard {
   const keyboard = new InlineKeyboard();
-  button(keyboard, `💰 ${t("Wallet")}`, "wallet", "success");
-  button(keyboard, `🛍 ${t("Store")}`, "store", "primary").row();
   button(keyboard, `🔎 ${t("Check number")}`, "menu:check", "primary").row();
   button(keyboard, `📬 ${t("Gmail generator")}`, "menu:mail", "success").row();
   button(keyboard, `🎵 ${t("Music")}`, "menu:music", "danger").row();
@@ -44,7 +42,6 @@ export function menuKeyboard(admin = false): InlineKeyboard {
   button(keyboard, `🖼 ${t("Image gen")}`, "menu:img", "success");
   button(keyboard, `🎬 ${t("Video gen")}`, "menu:vid", "danger").row();
   button(keyboard, `🛠 ${t("Dev tools")}`, "menu:dev", "primary").row();
-  if (admin) button(keyboard, `⚙️ ${t("Admin")}`, "adm", "danger");
   return keyboard;
 }
 
@@ -55,7 +52,7 @@ export function menuHtml(): string {
     `🆓 ${t("Ban check")} · ${t("Free Fire")}`,
     `${t("Free tools.")}`,
     "",
-    `<b>${t("Paid tools")}</b>`,
+    `<b>${t("Tools")}</b>`,
     `${t("Ban check")}: <code>? +27212345678</code>`,
     `📬 ${t("Gmail")} — ${t("free address, inbox, 24 h")}`,
     `🎵 ${t("Music")} — ${t("search and download a song")}`,
@@ -66,7 +63,7 @@ export function menuHtml(): string {
     `🎬 ${t("Video gen")} — ${t("AI clip with sound")}`,
     `🛠 ${t("Dev tools")} — ${t("IP, phone, DNS, WHOIS, headers")}`,
     "",
-    `${t("Coins")}: ${t("daily claim, invites or top up")}`,
+    `🎁 ${t("Invite")} 4 ${t("friends to unlock the tools")}`,
     `<i>${t("Choose a tool below.")}</i>`,
   ].join("\n");
 
@@ -704,7 +701,7 @@ export function videoHtml(view: CreatorView): string {
     `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
     "",
     `<b>${t("How it is made")}</b>`,
-    t("The OmegaTech text to video service makes the clip in one go."),
+    t("The service makes the clip in one go, with its own sound."),
     "",
     `<i>${t("It takes a few seconds. The clip has its own sound.")}</i>`,
   ].join("\n");
@@ -742,7 +739,6 @@ export function videoDoneHtml(prompt: string, view: CreatorView): string {
     `<blockquote>${escapeHtml(short(prompt, 200))}</blockquote>`,
     `${t("Style")}: ${t(STYLE_LABEL[view.style])}`,
     `${t("Size")}: ${t(RATIO_LABEL[view.ratio])}`,
-    `${t("Made by")}: OmegaTech`,
   ].join("\n");
 
   return [`🎬 <b>${t("Video gen")}</b>`, "", quote(box(inner))].join("\n");
@@ -1248,5 +1244,38 @@ export function inboxKeyboard(messages: InboxMessage[]): InlineKeyboard {
   });
   button(keyboard, `🔄 ${t("Refresh")}`, "mail:inbox", "success");
   button(keyboard, `⬅️ ${t("Back")}`, "menu:mail", "danger");
+  return keyboard;
+}
+
+// ---------------------------------------------------------------------------
+// Invite gate
+// ---------------------------------------------------------------------------
+
+/** The invite card. It shows the link and how many friends still must join. */
+export function inviteHtml(joined: number, needed: number, link: string): string {
+  const left = Math.max(0, needed - joined);
+  const inner = [
+    `<b>${t("Invite and unlock")}</b>`,
+    "",
+    t("Invite 4 friends to use the bot. A friend counts after they join the channels."),
+    "",
+    `${t("Joined with your link")}: <b>${joined}</b> / ${needed}`,
+    left > 0 ? `${t("Still to join")}: <b>${left}</b>` : `✅ ${t("Unlocked")}`,
+  ].join("\n");
+
+  return [
+    `🎁 <b>${t("Invite")}</b>`,
+    "",
+    quote(box(inner)),
+    "",
+    `<b>${t("Your invite link")}</b>`,
+    `<code>${escapeHtml(link)}</code>`,
+    `<i>${t("Tap the link to copy it, then send it to a friend.")}</i>`,
+  ].join("\n");
+}
+
+export function inviteKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
   return keyboard;
 }

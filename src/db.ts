@@ -1,4 +1,4 @@
-// Small SQLite database for users, credits, referrals, products and payments.
+// Small SQLite database for users and referrals.
 //
 // On a host with an ephemeral disk (Render free) the data must live outside the
 // container, so Turso (hosted SQLite) is used when TURSO_DATABASE_URL is set.
@@ -19,7 +19,7 @@ export function db(): Client {
     mkdirSync("data", { recursive: true });
     client = createClient({ url: "file:data/srank.db" });
     console.warn(
-      "⚠ TURSO_DATABASE_URL is not set: credits are kept in data/srank.db and will be lost when the container is replaced.",
+      "⚠ TURSO_DATABASE_URL is not set: invites are kept in data/srank.db and will be lost when the container is replaced.",
     );
   }
   return client;
