@@ -2437,6 +2437,25 @@ setInterval(async () => {
   }
 }, 60_000);
 
+// Keep the second service (the watchdog) awake: it pings this bot, and this
+// loop pings it back, so neither one sits idle long enough to be stopped.
+const keepAliveUrl = process.env.WATCHDOG_URL?.trim();
+if (keepAliveUrl) {
+  const pingKeepAlive = (): void => {
+    fetch(keepAliveUrl, { signal: AbortSignal.timeout(20_000) })
+      .then((response) => response.text())
+      .catch((error: unknown) => {
+        console.warn(
+          "Keep-alive ping failed:",
+          error instanceof Error ? error.message : error,
+        );
+      });
+  };
+  pingKeepAlive();
+  setInterval(pingKeepAlive, 10 * 60_000);
+  console.log(`→ Keep-alive ping on: ${keepAliveUrl}`);
+}
+
 process.on("unhandledRejection", (reason) => {
   console.error("✖ Unhandled rejection:", reason);
 });

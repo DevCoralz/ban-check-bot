@@ -1,0 +1,14 @@
+# The keep-alive service. It needs Node only: no bot, no ffmpeg, no yt-dlp.
+# A small image builds in under a minute on the free plan.
+FROM node:24-bookworm-slim
+
+WORKDIR /app
+
+COPY scripts/watchdog.mjs ./watchdog.mjs
+
+ENV NODE_ENV=production
+ENV PORT=8080
+
+EXPOSE 8080
+
+CMD ["node", "watchdog.mjs"]
