@@ -313,6 +313,9 @@ async function sendMenu(ctx: Context): Promise<void> {
 // Invites
 // ---------------------------------------------------------------------------
 
+// The owner's share link. It stays plain text so it copies cleanly.
+const SHARE_LINK = "https://me.solare.cc/r/fnmqfy9v";
+
 function referralLink(username: string | undefined, userId: number): string {
   return `https://t.me/${username ?? "srankcheck_bot"}?start=ref_${userId}`;
 }
@@ -2050,6 +2053,17 @@ bot.command(["refer", "invite", "balance"], async (ctx) => {
   await sendInvite(ctx);
 });
 
+// The share message. It has no parse mode, so the link stays plain text.
+bot.command("share", async (ctx) => {
+  await ctx.reply(
+    [
+      "Get a free panel and VPS to host your sites and bots:",
+      "",
+      SHARE_LINK,
+    ].join("\n"),
+  );
+});
+
 bot.callbackQuery("verify_join", async (ctx) => {
   const from = ctx.from;
   const status = await checkMembership(bot.api, config.channels, from.id);
@@ -2286,6 +2300,7 @@ await bot.api
     { command: "start", description: "Start the bot" },
     { command: "menu", description: "Open the tool menu" },
     { command: "invite", description: "Your invite link and progress" },
+    { command: "share", description: "Free panel and VPS link" },
     { command: "mail", description: "Free Gmail address and inbox" },
     { command: "play", description: "Search and download music" },
     { command: "ff", description: "Free Fire player profile from a UID" },
