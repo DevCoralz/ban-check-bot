@@ -435,6 +435,44 @@ async function guard(ctx: Context): Promise<boolean> {
   return true;
 }
 
+// Buttons do not pass through `guard`, so every button press checks the
+// channels again. A person who leaves a channel loses the tools at once, even
+// after verifying before. `verify_join` must stay open, or a blocked person
+// could never come back in.
+bot.on("callback_query", async (ctx, next) => {
+  const from = ctx.from;
+  if (!from) return;
+  if (ctx.callbackQuery.data === "verify_join") return next();
+  if (isAdmin(ctx)) return next();
+
+  if (config.channels.length > 0) {
+    const status = await checkMembership(bot.api, config.channels, from.id);
+    if (!status.ok) {
+      await ctx
+        .answerCallbackQuery({
+          text: `🔒 ${t("Join our channels to keep using the bot.")}`,
+          show_alert: true,
+        })
+        .catch(() => undefined);
+      await sendJoinPrompt(ctx, false);
+      return;
+    }
+  }
+
+  if ((await referralCount(from.id)) < INVITES_NEEDED) {
+    await ctx
+      .answerCallbackQuery({
+        text: `🎁 ${t("Invite 4 friends to unlock the tools.")}`,
+        show_alert: true,
+      })
+      .catch(() => undefined);
+    await sendInvite(ctx);
+    return;
+  }
+
+  await next();
+});
+
 async function handleNumbers(ctx: Context, input: string): Promise<void> {
   const { valid, invalid } = parseNumbers(input);
 
