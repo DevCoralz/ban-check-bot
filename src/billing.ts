@@ -1,5 +1,6 @@
 // Referrals. A person must invite 4 friends before the bot's tools unlock.
 import { one, run } from "./db.js";
+import { scheduleUserBackup } from "./userBackup.js";
 
 export const INVITES_NEEDED = 4;
 
@@ -9,6 +10,7 @@ export async function ensureUser(id: number, username?: string): Promise<void> {
      ON CONFLICT(id) DO UPDATE SET username = COALESCE(excluded.username, users.username)`,
     [id, username ?? null, Date.now()],
   );
+  scheduleUserBackup();
 }
 
 /** Remember who invited this user. Only the first inviter counts. */
@@ -25,6 +27,7 @@ export async function addReferral(invitee: number, referrer: number): Promise<bo
      ON CONFLICT(invitee) DO UPDATE SET referrer = excluded.referrer`,
     [invitee, referrer, Date.now()],
   );
+  scheduleUserBackup();
   return true;
 }
 
@@ -42,6 +45,7 @@ export async function confirmReferral(
     [invitee],
   );
   if (changed === 0) return null;
+  scheduleUserBackup();
   return { inviter: Number(row.referrer) };
 }
 

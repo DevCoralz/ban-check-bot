@@ -121,6 +121,7 @@ import {
 import { getMail, getPrefs, mailMinutesLeft, putMail, setPrefs, type MailPrefs } from "./tempMailStore.js";
 import { searchVideos, XvError, type XvItem } from "./xvideos.js";
 import { migrate } from "./db.js";
+import { restoreUsers, userBackupEnabled } from "./userBackup.js";
 import {
   addReferral,
   confirmReferral,
@@ -152,6 +153,14 @@ try {
 }
 
 await migrate();
+
+// Load the users and invite counts saved off the box, so a redeploy on a host
+// with an ephemeral disk keeps every referral.
+if (userBackupEnabled()) {
+  await restoreUsers();
+} else {
+  console.warn("⚠ No Turso and no gist backup: users are only on the container disk.");
+}
 
 const checker = createChecker(config);
 const bot = new Bot(config.botToken);
