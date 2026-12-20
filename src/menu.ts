@@ -13,6 +13,7 @@ import { RATIO_LABEL, STYLE_LABEL } from "./creator.js";
 import type { VoiceCharacter, VoiceGender, VoiceSettings, VoiceTone } from "./voice.js";
 import type { LikeSummary } from "./freeFireLikes.js";
 import type { MailAccount, MailPrefs } from "./tempMailStore.js";
+import type { LyricsInfo, StickerPack, WeatherInfo, YoutubeInfo } from "./omegatools.js";
 import { box, escapeHtml, quote, tinyCaps as t } from "./lib/tinycaps.js";
 import { em } from "./lib/emoji.js";
 
@@ -42,6 +43,10 @@ export function menuKeyboard(): InlineKeyboard {
   button(keyboard, `🖼 ${t("Image gen")}`, "menu:img", "success");
   button(keyboard, `🎬 ${t("Video gen")}`, "menu:vid", "danger").row();
   button(keyboard, `🛠 ${t("Dev tools")}`, "menu:dev", "primary").row();
+  button(keyboard, `💬 ${t("WhatsApp")}`, "menu:wa", "success");
+  button(keyboard, `✈️ ${t("Telegram")}`, "menu:tg", "primary").row();
+  button(keyboard, `🤖 ${t("AI tools")}`, "menu:ai", "danger");
+  button(keyboard, `✨ ${t("More tools")}`, "menu:more", "success").row();
   return keyboard;
 }
 
@@ -51,6 +56,7 @@ export function menuHtml(): string {
     "",
     `🆓 ${t("Ban check")} · ${t("Free Fire")}`,
     `${t("Free tools.")}`,
+    `💬 ${t("WhatsApp")} · ✈️ ${t("Telegram")} · 🤖 ${t("AI tools")} · ✨ ${t("More tools")}`,
     "",
     `<b>${t("Tools")}</b>`,
     `${t("Ban check")}: <code>? +27212345678</code>`,
@@ -986,8 +992,9 @@ export function phoneCardHtml(
   return [`📱 <b>${t("Phone OSINT")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
 }
 
-export function phoneCardKeyboard(): InlineKeyboard {
+export function phoneCardKeyboard(waLink?: string): InlineKeyboard {
   const keyboard = new InlineKeyboard();
+  if (waLink) keyboard.url(`💬 ${t("Open WhatsApp chat")}`, waLink).row();
   button(keyboard, `🔁 ${t("Another number")}`, "dev:phone", "success").row();
   return devBack(keyboard);
 }
@@ -1139,6 +1146,568 @@ export function shotKeyboard(device: ShotDevice): InlineKeyboard {
   button(keyboard, `${mark(device === "desktop")} 🖥 ${t("Desktop")}`, "shot:d:desktop", "primary");
   button(keyboard, `${mark(device === "mobile")} 📱 ${t("Mobile")}`, "shot:d:mobile", "success").row();
   return devBack(keyboard);
+}
+
+// ---------------------------------------------------------------------------
+// More tools (WhatsApp, Telegram, AI, info)
+// ---------------------------------------------------------------------------
+
+export function moreHtml(): string {
+  const inner = [
+    `<b>${t("More tools")}</b>`,
+    "",
+    `💬 <b>${t("WhatsApp")}</b> — ${t("profile, channel reactions and channel votes")}`,
+    `✈️ <b>${t("Telegram")}</b> — ${t("sticker packs, pack preview and chat IDs")}`,
+    `🤖 <b>${t("AI tools")}</b> — ${t("chat, HD photo, remove background, image prompt")}`,
+    `🌤 <b>${t("Weather")}</b> — ${t("now and the next days")}`,
+    `🎤 <b>${t("Lyrics")}</b> — ${t("find song words")}`,
+    `▶️ <b>${t("YouTube")}</b> — ${t("channel info")}`,
+    `💬 <b>${t("Quote")}</b> — ${t("a random quote")}`,
+    "",
+    `<i>${t("All tools are free.")}</i>`,
+  ].join("\n");
+  return [`✨ <b>${t("More tools")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function moreKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `💬 ${t("WhatsApp")}`, "menu:wa", "success");
+  button(keyboard, `✈️ ${t("Telegram")}`, "menu:tg", "primary").row();
+  button(keyboard, `🤖 ${t("AI tools")}`, "menu:ai", "danger").row();
+  button(keyboard, `🌤 ${t("Weather")}`, "info:weather", "primary");
+  button(keyboard, `🎤 ${t("Lyrics")}`, "info:lyrics", "success").row();
+  button(keyboard, `▶️ ${t("YouTube")}`, "info:yt", "danger");
+  button(keyboard, `💬 ${t("Quote")}`, "info:quote", "primary").row();
+  button(keyboard, `⬅️ ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+// WhatsApp ------------------------------------------------------------------
+
+export function waHtml(): string {
+  const inner = [
+    `<b>${t("WhatsApp tools")}</b>`,
+    "",
+    `👤 <b>${t("Profile and chat link")}</b>`,
+    t("Send a number with the country code. Get the public WhatsApp profile and an open-chat button."),
+    "",
+    `🔥 <b>${t("Channel reaction")}</b>`,
+    t("Send an emoji to a WhatsApp channel post."),
+    "",
+    `🗳 <b>${t("Channel vote")}</b>`,
+    t("Vote in a poll on a WhatsApp channel post."),
+    "",
+    `<i>${t("Channel tools work on public channel links only.")}</i>`,
+  ].join("\n");
+  return [`💬 <b>${t("WhatsApp")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function waKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `👤 ${t("Profile and chat link")}`, "wa:profile", "success").row();
+  button(keyboard, `🔥 ${t("Channel reaction")}`, "wa:react", "primary").row();
+  button(keyboard, `🗳 ${t("Channel vote")}`, "wa:vote", "danger").row();
+  button(keyboard, `⬅️ ${t("More tools")}`, "menu:more", "success").row();
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+export function waReactUrlHtml(): string {
+  const inner = [
+    `<b>${t("Channel reaction")}</b>`,
+    "",
+    t("Send the link of a WhatsApp channel post."),
+    `<code>? https://whatsapp.com/channel/0029.../123</code>`,
+    "",
+    `<i>${t("Then pick the emoji on the next card.")}</i>`,
+  ].join("\n");
+  return [`💬 <b>${t("WhatsApp")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function waReactEmojiHtml(url: string): string {
+  const inner = [
+    `<b>${t("Pick the emoji")}</b>`,
+    "",
+    `<code>${escapeHtml(short(url, 80))}</code>`,
+    "",
+    `<i>${t("Tap one emoji below to send it, or send your own emoji as a message.")}</i>`,
+  ].join("\n");
+  return [`🔥 <b>${t("Channel reaction")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function waEmojiKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const emojis = ["❤️", "🔥", "👍", "😂", "😮", "😢", "🙏", "🎉"];
+  const styles: ButtonStyle[] = ["danger", "primary", "success"];
+  emojis.forEach((emoji, index) => {
+    button(keyboard, emoji, `wa:emoji:${emoji}`, styles[index % styles.length]!);
+    if (index % 4 === 3) keyboard.row();
+  });
+  button(keyboard, `✖ ${t("Cancel")}`, "wa:cancel", "danger").row();
+  return keyboard;
+}
+
+export function waVoteUrlHtml(): string {
+  const inner = [
+    `<b>${t("Channel vote")}</b>`,
+    "",
+    t("Send the link of a WhatsApp channel poll post."),
+    `<code>? https://whatsapp.com/channel/0029.../123</code>`,
+    "",
+    `<i>${t("Then send the option number or the exact option text.")}</i>`,
+  ].join("\n");
+  return [`💬 <b>${t("WhatsApp")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function waVoteOptionHtml(url: string): string {
+  const inner = [
+    `<b>${t("Pick the option")}</b>`,
+    "",
+    `<code>${escapeHtml(short(url, 80))}</code>`,
+    "",
+    t("Send the option number (1, 2, 3…) or the exact option text."),
+  ].join("\n");
+  return [`🗳 <b>${t("Channel vote")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function waCancelKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `✖ ${t("Cancel")}`, "wa:cancel", "danger").row();
+  button(keyboard, `⬅️ ${t("WhatsApp")}`, "menu:wa", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+export function waDoneHtml(action: "reaction" | "vote", url: string, detail: string): string {
+  const title = action === "reaction" ? "Reaction sent" : "Vote sent";
+  const line = action === "reaction" ? `${t("Emoji")}: ${escapeHtml(detail)}` : `${t("Option")}: ${escapeHtml(short(detail, 60))}`;
+  const inner = [
+    `<b>${t(title)}</b>`,
+    "",
+    line,
+    `<i>${escapeHtml(short(url, 90))}</i>`,
+  ].join("\n");
+  return [`✅ <b>${t("WhatsApp")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function waDoneKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔥 ${t("React to a post")}`, "wa:react", "primary").row();
+  button(keyboard, `🗳 ${t("Vote in a poll")}`, "wa:vote", "success").row();
+  button(keyboard, `⬅️ ${t("WhatsApp")}`, "menu:wa", "danger");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+// Telegram ------------------------------------------------------------------
+
+export function tgHtml(): string {
+  const inner = [
+    `<b>${t("Telegram tools")}</b>`,
+    "",
+    `🔍 <b>${t("Sticker packs")}</b>`,
+    t("Search sticker packs by keyword and open them."),
+    "",
+    `🧩 <b>${t("Sticker pack info")}</b>`,
+    t("Send a Telegram sticker pack link or name. Get its info and a preview of its stickers."),
+    "",
+    `🪪 <b>${t("Chat and user ID")}</b>`,
+    t("Get your Telegram user ID, chat ID and username."),
+    "",
+    `<i>${t("Sticker pack info uses your Telegram account, so it always works.")}</i>`,
+  ].join("\n");
+  return [`✈️ <b>${t("Telegram")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function tgKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔍 ${t("Sticker packs")}`, "tg:stickers", "success").row();
+  button(keyboard, `🧩 ${t("Sticker pack info")}`, "tg:pack", "primary").row();
+  button(keyboard, `🪪 ${t("Chat and user ID")}`, "tg:id", "danger").row();
+  button(keyboard, `⬅️ ${t("More tools")}`, "menu:more", "success").row();
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
+  return keyboard;
+}
+
+export function tgCancelKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${t("Telegram")}`, "menu:tg", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+export function tgStickersPromptHtml(): string {
+  const inner = [
+    `<b>${t("Sticker packs")}</b>`,
+    "",
+    t("Send a word to search sticker packs."),
+    "<code>? love</code>",
+    "",
+    `<i>${t("You get up to 8 packs. Tap a pack to open it and add the stickers.")}</i>`,
+  ].join("\n");
+  return [`🔍 <b>${t("Telegram")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function tgPackPromptHtml(): string {
+  const inner = [
+    `<b>${t("Sticker pack info")}</b>`,
+    "",
+    t("Send a Telegram sticker pack link or its name."),
+    `<code>? https://t.me/addstickers/UtyaDuck</code>`,
+    `<code>? UtyaDuck</code>`,
+    "",
+    `<i>${t("The bot shows the pack info and sends a few stickers as a preview.")}</i>`,
+  ].join("\n");
+  return [`🧩 <b>${t("Telegram")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function tgPackHtml(pack: {
+  name: string;
+  title: string;
+  count: number;
+  kind: string;
+  emojis: string;
+}): string {
+  const kindLabel =
+    pack.kind === "mask" ? "Masks" : pack.kind === "custom_emoji" ? "Custom emoji" : "Stickers";
+  const inner = [
+    `<b>${escapeHtml(short(pack.title, 70))}</b>`,
+    `<code>${escapeHtml(pack.name)}</code>`,
+    "",
+    `${t("Type")}: ${t(kindLabel)}`,
+    `${t("Stickers")}: <b>${pack.count}</b>`,
+    pack.emojis ? `${t("Emoji")}: ${escapeHtml(short(pack.emojis, 80))}` : "",
+    "",
+    `<i>${t("A few stickers are below as a preview.")}</i>`,
+  ].join("\n");
+  return [`🧩 <b>${t("Sticker pack")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function tgPackKeyboard(name: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  keyboard.url(`➕ ${t("Add stickers")}`, `https://t.me/addstickers/${encodeURIComponent(name)}`).row();
+  button(keyboard, `🔁 ${t("Another pack")}`, "tg:pack", "success").row();
+  button(keyboard, `⬅️ ${t("Telegram")}`, "menu:tg", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+export function tgIdHtml(info: {
+  userId: number;
+  chatId: number;
+  chatType: string;
+  username?: string;
+  replyUserId?: number;
+  replyChatId?: number;
+}): string {
+  const inner = [
+    `<b>${t("Telegram IDs")}</b>`,
+    "",
+    `${t("Your user ID")}: <code>${info.userId}</code>`,
+    `${t("Chat ID")}: <code>${info.chatId}</code>`,
+    `${t("Chat type")}: ${escapeHtml(info.chatType)}`,
+    info.username ? `${t("Username")}: @${escapeHtml(info.username)}` : "",
+    info.replyUserId !== undefined ? `${t("Replied user ID")}: <code>${info.replyUserId}</code>` : "",
+    info.replyChatId !== undefined && info.replyChatId !== info.chatId
+      ? `${t("Replied chat ID")}: <code>${info.replyChatId}</code>`
+      : "",
+    "",
+    `<i>${t("Tap an ID to copy it.")}</i>`,
+  ].filter((line) => line.length > 0);
+  return [`🪪 <b>${t("Telegram")}</b>`, "", quote(box(inner.join("\n")))].join("\n");
+}
+
+export function tgIdKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${t("Telegram")}`, "menu:tg", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+export function stickerResultsHtml(keyword: string, packs: StickerPack[]): string {
+  const lines = packs.map((pack, index) => {
+    const author = pack.author ? `\n   <i>${escapeHtml(short(pack.author, 40))}</i>` : "";
+    return `${index + 1}. <b>${escapeHtml(short(pack.name, 50))}</b>${author}`;
+  });
+  const inner = [
+    `<b>${t("Results for")}</b>`,
+    escapeHtml(short(keyword, 60)),
+    "",
+    ...lines,
+  ].join("\n");
+  return [
+    `🔍 <b>${t("Sticker packs")}</b> (${packs.length})`,
+    "",
+    quote(box(inner)),
+    "",
+    `<i>${t("Tap a pack below to open it.")}</i>`,
+  ].join("\n");
+}
+
+export function stickerResultsKeyboard(packs: StickerPack[]): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  packs.slice(0, 6).forEach((pack, index) => {
+    if (!pack.shareUrl) return;
+    keyboard.url(`📦 ${index + 1}. ${short(pack.name, 40)}`.slice(0, 64), pack.shareUrl).row();
+  });
+  button(keyboard, `🔍 ${t("Search again")}`, "tg:stickers", "success").row();
+  button(keyboard, `⬅️ ${t("Telegram")}`, "menu:tg", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+// AI tools ------------------------------------------------------------------
+
+export type ImageTool = "hd" | "bg" | "prompt";
+
+export function aiHtml(): string {
+  const inner = [
+    `<b>${t("AI tools")}</b>`,
+    "",
+    `💬 <b>${t("AI chat")}</b>`,
+    t("Ask any question and get an answer."),
+    "",
+    `🖼 <b>${t("HD enhance")}</b>`,
+    t("Send a photo. Get it sharper and 4x larger."),
+    "",
+    `✂️ <b>${t("Remove background")}</b>`,
+    t("Send a photo. Get a PNG with no background."),
+    "",
+    `🎨 <b>${t("Image to prompt")}</b>`,
+    t("Send a photo. Get a prompt that can recreate it."),
+    "",
+    `<i>${t("Telegram lets a bot download a photo up to 20 MB.")}</i>`,
+  ].join("\n");
+  return [`🤖 <b>${t("AI tools")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function aiKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `💬 ${t("AI chat")}`, "ai:chat", "primary").row();
+  button(keyboard, `🖼 ${t("HD enhance")}`, "ai:hd", "success");
+  button(keyboard, `✂️ ${t("Remove background")}`, "ai:bg", "danger").row();
+  button(keyboard, `🎨 ${t("Image to prompt")}`, "ai:prompt", "primary").row();
+  button(keyboard, `⬅️ ${t("More tools")}`, "menu:more", "success").row();
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+export function aiChatPromptHtml(): string {
+  const inner = [
+    `<b>${t("AI chat")}</b>`,
+    "",
+    t("Send your question in a message."),
+    "<code>? explain how rain forms</code>",
+    "<code>? write a short joke about cats</code>",
+    "",
+    `<i>${t("The answer comes in a few seconds.")}</i>`,
+  ].join("\n");
+  return [`💬 <b>${t("AI chat")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function aiChatDoneHtml(question: string, answer: string): string {
+  const inner = [
+    `<b>${t("You asked")}</b>`,
+    `<blockquote>${escapeHtml(short(question, 150))}</blockquote>`,
+    `<b>${t("Answer")}</b>`,
+    escapeHtml(short(answer, 3200)),
+  ].join("\n");
+  return [`🤖 <b>${t("AI chat")}</b>`, "", quote(inner)].join("\n");
+}
+
+export function aiChatKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Ask again")}`, "ai:chat", "success").row();
+  button(keyboard, `⬅️ ${t("AI tools")}`, "menu:ai", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+export function imageToolPromptHtml(tool: ImageTool): string {
+  const heading = tool === "hd" ? "HD enhance" : tool === "bg" ? "Remove background" : "Image to prompt";
+  const line =
+    tool === "hd"
+      ? t("Send a photo. The bot makes it sharper and 4x larger.")
+      : tool === "bg"
+        ? t("Send a photo. The bot removes the background and sends a PNG.")
+        : t("Send a photo. The bot writes a prompt that can recreate it.");
+  const inner = [
+    `<b>${t(heading)}</b>`,
+    "",
+    line,
+    "",
+    `<i>${t("For the best result, use a clear photo with one main subject.")}</i>`,
+    `<i>${t("Telegram lets a bot download a photo up to 20 MB.")}</i>`,
+  ].join("\n");
+  return [`🖼 <b>${t("AI tools")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function imageToolPromptKeyboard(tool: ImageTool): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `⬅️ ${t("AI tools")}`, "menu:ai", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "success");
+  return keyboard;
+}
+
+export function imageToolDoneHtml(tool: ImageTool, extra: string): string {
+  const heading = tool === "hd" ? "HD photo ready" : tool === "bg" ? "Background removed" : "Image prompt";
+  const line =
+    tool === "hd"
+      ? t("The sharper, larger photo is above.")
+      : tool === "bg"
+        ? t("The PNG with no background is above.")
+        : t("Use this text to make a similar image:");
+  const inner = [
+    `<b>${t(heading)}</b>`,
+    "",
+    line,
+    extra && tool === "prompt" ? `<blockquote>${escapeHtml(short(extra, 1500))}</blockquote>` : "",
+    extra && tool === "hd" ? `${t("Engine")}: ${escapeHtml(extra)}` : "",
+  ]
+    .filter((item) => item.length > 0)
+    .join("\n");
+  return [`🖼 <b>${t("AI tools")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function imageToolDoneKeyboard(tool: ImageTool): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another photo")}`, `ai:${tool}`, "success").row();
+  button(keyboard, `⬅️ ${t("AI tools")}`, "menu:ai", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+// Info and fun --------------------------------------------------------------
+
+export function weatherPromptHtml(): string {
+  const inner = [
+    `<b>${t("Weather")}</b>`,
+    "",
+    t("Send a city name in a message."),
+    "<code>? London</code>",
+    "<code>? Lagos</code>",
+    "",
+    `<i>${t("You get the weather now and the next 3 days.")}</i>`,
+  ].join("\n");
+  return [`🌤 <b>${t("Weather")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function weatherCardHtml(info: WeatherInfo): string {
+  const dayLines = info.days.map((day) => {
+    const temps = day.low || day.high ? `${day.low}–${day.high}` : "";
+    const tail = [temps, day.condition].filter((value) => value.length > 0).join(" · ");
+    return `<b>${escapeHtml(day.date)}</b>${tail ? `: ${escapeHtml(tail)}` : ""}`;
+  });
+  const lines = [
+    `<b>${escapeHtml(info.place)}</b>`,
+    info.now ? `<i>${escapeHtml(info.now)}</i>` : "",
+    "",
+    info.temp || info.condition
+      ? `<b>${escapeHtml(info.temp)}</b>${info.condition ? ` · ${escapeHtml(info.condition)}` : ""}`
+      : "",
+    info.feels ? `${t("Feels like")}: ${escapeHtml(info.feels)}` : "",
+    info.humidity ? `${t("Humidity")}: ${escapeHtml(info.humidity)}` : "",
+    info.wind ? `${t("Wind")}: ${escapeHtml(info.wind)}` : "",
+    info.uv ? `${t("UV index")}: ${escapeHtml(info.uv)}` : "",
+    info.visibility ? `${t("Visibility")}: ${escapeHtml(info.visibility)}` : "",
+    dayLines.length > 0 ? "" : "",
+    ...(dayLines.length > 0 ? [`<b>${t("Next days")}</b>`, ...dayLines] : []),
+  ]
+    .filter((item) => item.length > 0)
+    .join("\n");
+  return [`🌤 <b>${t("Weather")}</b>`, "", quote(box(lines))].join("\n");
+}
+
+export function weatherKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another city")}`, "info:weather", "success").row();
+  button(keyboard, `⬅️ ${t("More tools")}`, "menu:more", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+export function lyricsPromptHtml(): string {
+  const inner = [
+    `<b>${t("Lyrics")}</b>`,
+    "",
+    t("Send the song name, or the artist and the song name."),
+    "<code>? Shape of You Ed Sheeran</code>",
+    "",
+    `<i>${t("You get the song title, artist and lyrics.")}</i>`,
+  ].join("\n");
+  return [`🎤 <b>${t("Lyrics")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function lyricsCardHtml(info: LyricsInfo): string {
+  const body = info.lyrics.length > 3000 ? `${info.lyrics.slice(0, 2990)}…` : info.lyrics;
+  const head = [
+    `<b>${escapeHtml(short(info.title, 80))}</b>`,
+    info.artist ? `<i>${escapeHtml(short(info.artist, 60))}</i>` : "",
+  ]
+    .filter((item) => item.length > 0)
+    .join("\n");
+  return [`🎤 <b>${t("Lyrics")}</b>`, "", quote(`${head}\n\n${escapeHtml(body)}`)].join("\n");
+}
+
+export function lyricsKeyboard(url?: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  if (url) keyboard.url(`🔗 ${t("Open full lyrics")}`, url).row();
+  button(keyboard, `🔍 ${t("Another song")}`, "info:lyrics", "success").row();
+  button(keyboard, `⬅️ ${t("More tools")}`, "menu:more", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+export function youtubePromptHtml(): string {
+  const inner = [
+    `<b>${t("YouTube")}</b>`,
+    "",
+    t("Send a channel name or handle."),
+    "<code>? MrBeast</code>",
+    "<code>? @MrBeast</code>",
+    "",
+    `<i>${t("You get the channel name, subscribers, video count and description.")}</i>`,
+  ].join("\n");
+  return [`▶️ <b>${t("YouTube")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function youtubeCardHtml(info: YoutubeInfo): string {
+  const inner = [
+    `<b>${escapeHtml(short(info.name, 70))}</b>${info.verified ? " ✅" : ""}`,
+    "",
+    info.subscribers ? `${t("Subscribers")}: <b>${escapeHtml(info.subscribers)}</b>` : "",
+    info.videos ? `${t("Videos")}: ${escapeHtml(info.videos)}` : "",
+    info.about ? "" : "",
+    info.about ? `<i>${escapeHtml(short(info.about, 160))}</i>` : "",
+  ]
+    .filter((item) => item.length > 0)
+    .join("\n");
+  return [`▶️ <b>${t("YouTube")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function youtubeKeyboard(url?: string): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  if (url) keyboard.url(`▶️ ${t("Open channel")}`, url).row();
+  button(keyboard, `🔍 ${t("Another channel")}`, "info:yt", "success").row();
+  button(keyboard, `⬅️ ${t("More tools")}`, "menu:more", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
+}
+
+export function quoteCardHtml(text: string, author: string): string {
+  return [
+    `💬 <b>${t("Quote")}</b>`,
+    "",
+    quote(`<i>“${escapeHtml(text)}”</i>\n\n<b>— ${escapeHtml(author)}</b>`),
+  ].join("\n");
+}
+
+export function quoteKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  button(keyboard, `🔁 ${t("Another quote")}`, "info:quote", "success").row();
+  button(keyboard, `⬅️ ${t("More tools")}`, "menu:more", "primary");
+  button(keyboard, `🏠 ${t("Menu")}`, "menu", "danger");
+  return keyboard;
 }
 
 // ---------------------------------------------------------------------------

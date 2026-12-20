@@ -80,8 +80,66 @@ import {
   shotHtml,
   shotKeyboard,
   type CreatorView,
+  moreHtml,
+  moreKeyboard,
+  waHtml,
+  waKeyboard,
+  waReactUrlHtml,
+  waReactEmojiHtml,
+  waEmojiKeyboard,
+  waVoteUrlHtml,
+  waVoteOptionHtml,
+  waCancelKeyboard,
+  waDoneHtml,
+  waDoneKeyboard,
+  tgHtml,
+  tgKeyboard,
+  tgCancelKeyboard,
+  tgStickersPromptHtml,
+  tgPackPromptHtml,
+  tgPackHtml,
+  tgPackKeyboard,
+  tgIdHtml,
+  tgIdKeyboard,
+  stickerResultsHtml,
+  stickerResultsKeyboard,
+  aiHtml,
+  aiKeyboard,
+  aiChatPromptHtml,
+  aiChatDoneHtml,
+  aiChatKeyboard,
+  imageToolPromptHtml,
+  imageToolPromptKeyboard,
+  imageToolDoneHtml,
+  imageToolDoneKeyboard,
+  weatherPromptHtml,
+  weatherCardHtml,
+  weatherKeyboard,
+  lyricsPromptHtml,
+  lyricsCardHtml,
+  lyricsKeyboard,
+  youtubePromptHtml,
+  youtubeCardHtml,
+  youtubeKeyboard,
+  quoteCardHtml,
+  quoteKeyboard,
+  type ImageTool,
 } from "./menu.js";
 import { OmegaError, websiteShot, whatsappProfile } from "./omega.js";
+import {
+  aiChat,
+  enhancePhoto,
+  imageToPrompt,
+  randomQuote,
+  reactWhatsAppChannel,
+  removeBackground,
+  searchLyrics,
+  searchStickerPacks,
+  uploadTempFile,
+  voteWhatsAppChannel,
+  weatherByCity,
+  youtubeChannel,
+} from "./omegatools.js";
 import { DevError, dnsLookup, domainLookup, headerScan, ipLookup, parsePhone } from "./devtools.js";
 import {
   CreatorError,
@@ -194,6 +252,31 @@ const LIKE_GAP_MS = 60_000;
 // The last song list per user, so a button can pick a song by index.
 const musicCache = new Map<number, { query: string; tracks: Track[]; at: number }>();
 const MUSIC_TTL_MS = 10 * 60 * 1000;
+
+// Input states for the extra tools (WhatsApp, Telegram, AI and info).
+const aiWaiting = new Set<number>();
+const weatherWaiting = new Set<number>();
+const lyricsWaiting = new Set<number>();
+const youtubeWaiting = new Set<number>();
+const tgPackWaiting = new Set<number>();
+const stickerWaiting = new Set<number>();
+const imageToolWaiting = new Map<number, ImageTool>();
+const waPending = new Map<
+  number,
+  { mode: "react" | "vote"; step: "url" | "emoji" | "option"; url: string }
+>();
+
+/** Clear the input state of every extra tool before starting another one. */
+function clearNewInput(userId: number): void {
+  aiWaiting.delete(userId);
+  weatherWaiting.delete(userId);
+  lyricsWaiting.delete(userId);
+  youtubeWaiting.delete(userId);
+  tgPackWaiting.delete(userId);
+  stickerWaiting.delete(userId);
+  imageToolWaiting.delete(userId);
+  waPending.delete(userId);
+}
 
 /** True when Telegram refused the edit because nothing changed. */
 function isUnmodified(error: unknown): boolean {
@@ -1370,18 +1453,19 @@ async function runPhone(ctx: Context, text: string): Promise<void> {
   await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
 
   const caption = phoneCardHtml(info, profile, problem);
+  const waLink = `https://wa.me/${info.e164.replace(/[^\d]/g, "")}`;
   const photo = profile?.photo ? await fetchThumb(profile.photo) : undefined;
   if (photo) {
     await dropLastCard(ctx);
     const sent = await ctx.replyWithPhoto(new InputFile(photo, "profile.jpg"), {
       caption,
       parse_mode: "HTML",
-      reply_markup: phoneCardKeyboard(),
+      reply_markup: phoneCardKeyboard(waLink),
     });
     lastCard.set(sent.chat.id, sent.message_id);
     return;
   }
-  await sendCard(ctx, caption, phoneCardKeyboard());
+  await sendCard(ctx, caption, phoneCardKeyboard(waLink));
 }
 
 async function runDns(ctx: Context, text: string): Promise<void> {
@@ -1719,6 +1803,34 @@ bot.callbackQuery(/^(img|vid):r:(square|portrait|landscape)$/, async (ctx) => {
   );
 });
 
+bot.on("message:photo", async (ctx) => {
+  const from = ctx.from;
+  if (from && isAdmin(ctx) && broadcastPending.has(from.id)) {
+    broadcastPending.delete(from.id);
+    await broadcastMessage(ctx);
+    return;
+  }
+  if (!(await guard(ctx))) return;
+  if (!from) return;
+
+  const tool = imageToolWaiting.get(from.id);
+  if (tool) {
+    imageToolWaiting.delete(from.id);
+    const largest = ctx.message.photo[ctx.message.photo.length - 1];
+    if (!largest) {
+      await sendCard(ctx, imageToolPromptHtml(tool), imageToolPromptKeyboard(tool));
+      return;
+    }
+    await runImageTool(ctx, tool, largest.file_id, `photo-${largest.file_unique_id}.jpg`, "image/jpeg");
+    return;
+  }
+
+  await ctx.reply(quote(`📷 ${t("To use a photo, open More tools → AI tools first.")}`), {
+    parse_mode: "HTML",
+    reply_markup: aiKeyboard(),
+  });
+});
+
 bot.on("message:video", async (ctx) => {
   const from = ctx.from;
   if (!(await guard(ctx))) return;
@@ -1934,6 +2046,687 @@ bot.callbackQuery("dl:audio", async (ctx) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// More tools: WhatsApp, Telegram, AI and info
+// ---------------------------------------------------------------------------
+
+function normalizeChannelUrl(raw: string): string | undefined {
+  const value = raw.trim();
+  if (!value) return undefined;
+  const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+  if (!/^https?:\/\/(?:www\.)?whatsapp\.com\/channel\/[A-Za-z0-9]+\/\d+/i.test(withScheme)) return undefined;
+  return withScheme;
+}
+
+function parseStickerPackName(raw: string): string {
+  const value = raw.trim();
+  const match = value.match(/t\.me\/addstickers\/([A-Za-z0-9_]+)/i);
+  if (match?.[1]) return match[1];
+  return value.replace(/^@/, "").split(/[?#\s]/)[0] ?? "";
+}
+
+function imageExt(bytes: Buffer): string {
+  if (bytes.length >= 2 && bytes[0] === 0x89 && bytes[1] === 0x50) return "png";
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return "jpg";
+  return "png";
+}
+
+/** Download a file the user sent to the bot. Telegram allows up to 20 MB. */
+async function telegramFileBytes(ctx: Context, fileId: string): Promise<Buffer> {
+  const file = await ctx.api.getFile(fileId);
+  if (!file.file_path) throw new OmegaError("Telegram gave no file path.");
+  if ((file.file_size ?? 0) > 20 * 1024 * 1024) {
+    throw new OmegaError("Telegram lets a bot download a file up to 20 MB.");
+  }
+  const response = await fetch(`https://api.telegram.org/file/bot${config.botToken}/${file.file_path}`);
+  if (!response.ok) throw new OmegaError(`Telegram file download failed (HTTP ${response.status}).`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length === 0) throw new OmegaError("The photo is empty.");
+  return bytes;
+}
+
+async function sendDocumentCard(
+  ctx: Context,
+  bytes: Buffer,
+  filename: string,
+  caption: string,
+  keyboard: InlineKeyboard,
+): Promise<void> {
+  await dropLastCard(ctx);
+  const sent = await ctx.replyWithDocument(new InputFile(bytes, filename), {
+    caption,
+    parse_mode: "HTML",
+    reply_markup: keyboard,
+  });
+  lastCard.set(sent.chat.id, sent.message_id);
+}
+
+async function runImageTool(
+  ctx: Context,
+  tool: ImageTool,
+  fileId: string,
+  filename: string,
+  mime: string,
+): Promise<void> {
+  const noticeKey =
+    tool === "hd" ? "Enhancing the photo" : tool === "bg" ? "Removing the background" : "Reading the photo";
+  const notice = await ctx.reply(quote(`🖼 ${t(noticeKey)}…`), { parse_mode: "HTML" });
+  try {
+    const source = await telegramFileBytes(ctx, fileId);
+    const link = await uploadTempFile(source, filename, mime);
+
+    if (tool === "prompt") {
+      const prompt = await imageToPrompt(link);
+      await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+      await sendCard(ctx, imageToolDoneHtml("prompt", prompt), imageToolDoneKeyboard("prompt"));
+      return;
+    }
+
+    if (tool === "hd") {
+      const result = await enhancePhoto(link);
+      await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+      await sendDocumentCard(
+        ctx,
+        result.bytes,
+        fileName("hd-photo", imageExt(result.bytes)),
+        imageToolDoneHtml("hd", result.engine),
+        imageToolDoneKeyboard("hd"),
+      );
+      return;
+    }
+
+    const png = await removeBackground(link);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendDocumentCard(
+      ctx,
+      png,
+      fileName("no-background", "png"),
+      imageToolDoneHtml("bg", ""),
+      imageToolDoneKeyboard("bg"),
+    );
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn(`Image tool ${tool} failed:`, message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not finish the photo")}: ${escapeHtml(clip(message, 160))}`),
+      imageToolPromptKeyboard(tool),
+    );
+  }
+}
+
+async function startImageTool(ctx: Context, tool: ImageTool, fromCallback: boolean): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  clearNewInput(userId);
+  imageToolWaiting.set(userId, tool);
+  if (fromCallback) {
+    await ctx.answerCallbackQuery({ text: `📷 ${t("Send a photo")}` });
+    await showCard(ctx, imageToolPromptHtml(tool), imageToolPromptKeyboard(tool));
+  } else {
+    await sendCard(ctx, imageToolPromptHtml(tool), imageToolPromptKeyboard(tool));
+  }
+}
+
+async function runAiChat(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  clearNewInput(userId);
+  const question = text.trim().slice(0, 2000);
+  if (!question || isLink(question)) {
+    await sendCard(ctx, aiChatPromptHtml(), aiChatKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🤖 ${t("Thinking")}…`), { parse_mode: "HTML" });
+  try {
+    const reply = await aiChat(question);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, aiChatDoneHtml(question, reply), aiChatKeyboard());
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("AI chat failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not get an answer")}: ${escapeHtml(clip(message, 160))}`),
+      aiChatKeyboard(),
+    );
+  }
+}
+
+async function runWeather(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  clearNewInput(userId);
+  const city = text.trim().slice(0, 60);
+  if (!city || isLink(city)) {
+    await sendCard(ctx, weatherPromptHtml(), weatherKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🌤 ${t("Reading the weather")}…`), { parse_mode: "HTML" });
+  try {
+    const info = await weatherByCity(city);
+    if (!info.temp && info.days.length === 0) throw new OmegaError("No weather data for that city.");
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, weatherCardHtml(info), weatherKeyboard());
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("Weather failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not read the weather")}: ${escapeHtml(clip(message, 160))}`),
+      weatherKeyboard(),
+    );
+  }
+}
+
+async function runLyrics(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  clearNewInput(userId);
+  const query = text.trim().slice(0, 90);
+  if (!query || isLink(query)) {
+    await sendCard(ctx, lyricsPromptHtml(), lyricsKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🎤 ${t("Searching the lyrics")}…`), { parse_mode: "HTML" });
+  try {
+    const info = await searchLyrics(query);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, lyricsCardHtml(info), lyricsKeyboard(info.url));
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("Lyrics failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not find the lyrics")}: ${escapeHtml(clip(message, 160))}`),
+      lyricsKeyboard(),
+    );
+  }
+}
+
+async function runYoutube(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  clearNewInput(userId);
+  const channel = text.trim().slice(0, 100);
+  if (!channel) {
+    await sendCard(ctx, youtubePromptHtml(), youtubeKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`▶️ ${t("Reading the channel")}…`), { parse_mode: "HTML" });
+  try {
+    const info = await youtubeChannel(channel);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, youtubeCardHtml(info), youtubeKeyboard(info.url));
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("YouTube lookup failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not read that channel")}: ${escapeHtml(clip(message, 160))}`),
+      youtubeKeyboard(),
+    );
+  }
+}
+
+async function runQuote(ctx: Context): Promise<void> {
+  clearNewInput(ctx.from?.id ?? 0);
+  try {
+    const item = await randomQuote();
+    await sendCard(ctx, quoteCardHtml(item.quote, item.author), quoteKeyboard());
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("Quote failed:", message);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not get a quote")}: ${escapeHtml(clip(message, 160))}`),
+      quoteKeyboard(),
+    );
+  }
+}
+
+async function runStickerSearch(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  clearNewInput(userId);
+  const keyword = text.trim().slice(0, 60);
+  if (!keyword || isLink(keyword)) {
+    await sendCard(ctx, tgStickersPromptHtml(), tgCancelKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🔍 ${t("Searching sticker packs")}…`), { parse_mode: "HTML" });
+  try {
+    const packs = await searchStickerPacks(keyword);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    if (packs.length === 0) {
+      await sendCard(
+        ctx,
+        quote(`✖ ${t("No sticker packs found for")} <b>${escapeHtml(keyword)}</b>.`),
+        tgCancelKeyboard(),
+      );
+      return;
+    }
+    await sendCard(ctx, stickerResultsHtml(keyword, packs), stickerResultsKeyboard(packs));
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("Sticker search failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not search sticker packs")}: ${escapeHtml(clip(message, 160))}`),
+      tgCancelKeyboard(),
+    );
+  }
+}
+
+async function runTgPack(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id ?? 0;
+  clearNewInput(userId);
+  const name = parseStickerPackName(text);
+  if (!/^[A-Za-z0-9_]{3,64}$/.test(name)) {
+    await sendCard(ctx, tgPackPromptHtml(), tgCancelKeyboard());
+    return;
+  }
+
+  const notice = await ctx.reply(quote(`🧩 ${t("Reading the sticker pack")}…`), { parse_mode: "HTML" });
+  try {
+    const pack = await ctx.api.getStickerSet(name);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    const emojis = pack.stickers
+      .map((sticker) => sticker.emoji ?? "")
+      .filter((value) => value.length > 0)
+      .slice(0, 12)
+      .join(" ");
+    await sendCard(
+      ctx,
+      tgPackHtml({
+        name: pack.name,
+        title: pack.title,
+        count: pack.stickers.length,
+        kind: String(pack.sticker_type),
+        emojis,
+      }),
+      tgPackKeyboard(pack.name),
+    );
+    for (const sticker of pack.stickers.slice(0, 5)) {
+      await ctx.replyWithSticker(sticker.file_id).catch(() => undefined);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn("Sticker pack lookup failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not read that sticker pack")}: ${escapeHtml(clip(message, 160))}`),
+      tgCancelKeyboard(),
+    );
+  }
+}
+
+async function showTelegramId(ctx: Context, fromCallback: boolean): Promise<void> {
+  const from = ctx.from;
+  const chat = ctx.chat;
+  if (!from || !chat) return;
+  const reply = ctx.message?.reply_to_message;
+  const card = tgIdHtml({
+    userId: from.id,
+    chatId: chat.id,
+    chatType: chat.type,
+    username: from.username,
+    replyUserId: reply?.from?.id,
+    replyChatId: reply?.chat?.id,
+  });
+  if (fromCallback) await showCard(ctx, card, tgIdKeyboard());
+  else await sendCard(ctx, card, tgIdKeyboard());
+}
+
+async function runWaReact(ctx: Context, url: string, emoji: string): Promise<void> {
+  const notice = await ctx.reply(quote(`🔥 ${t("Sending the reaction")}…`), { parse_mode: "HTML" });
+  try {
+    await reactWhatsAppChannel(url, emoji);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, waDoneHtml("reaction", url, emoji), waDoneKeyboard());
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("WhatsApp reaction failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not send the reaction")}: ${escapeHtml(clip(message, 160))}`),
+      waKeyboard(),
+    );
+  }
+}
+
+async function runWaVote(ctx: Context, url: string, option: string): Promise<void> {
+  const notice = await ctx.reply(quote(`🗳 ${t("Sending the vote")}…`), { parse_mode: "HTML" });
+  try {
+    await voteWhatsAppChannel(url, option);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(ctx, waDoneHtml("vote", url, option), waDoneKeyboard());
+  } catch (error) {
+    const message = error instanceof OmegaError ? error.message : String(error);
+    console.warn("WhatsApp vote failed:", message);
+    await ctx.api.deleteMessage(notice.chat.id, notice.message_id).catch(() => undefined);
+    await sendCard(
+      ctx,
+      quote(`✖ ${t("Could not send the vote")}: ${escapeHtml(clip(message, 160))}`),
+      waKeyboard(),
+    );
+  }
+}
+
+async function handleWaText(ctx: Context, text: string): Promise<void> {
+  const userId = ctx.from?.id;
+  if (userId === undefined) return;
+  const pending = waPending.get(userId);
+  if (!pending) return;
+  const raw = text.trim();
+
+  if (pending.step === "url") {
+    const url = normalizeChannelUrl(raw);
+    if (!url) {
+      waPending.delete(userId);
+      await sendCard(
+        ctx,
+        pending.mode === "react" ? waReactUrlHtml() : waVoteUrlHtml(),
+        waCancelKeyboard(),
+      );
+      return;
+    }
+    pending.url = url;
+    pending.step = pending.mode === "react" ? "emoji" : "option";
+    waPending.set(userId, pending);
+    if (pending.mode === "react") {
+      await sendCard(ctx, waReactEmojiHtml(url), waEmojiKeyboard());
+    } else {
+      await sendCard(ctx, waVoteOptionHtml(url), waCancelKeyboard());
+    }
+    return;
+  }
+
+  if (pending.step === "emoji") {
+    const emoji = raw.slice(0, 24);
+    if (!emoji || !/^\p{Extended_Pictographic}/u.test(emoji)) {
+      waPending.delete(userId);
+      await sendCard(ctx, waReactEmojiHtml(pending.url), waCancelKeyboard());
+      return;
+    }
+    waPending.delete(userId);
+    await runWaReact(ctx, pending.url, emoji);
+    return;
+  }
+
+  const option = raw.slice(0, 80);
+  if (!option) {
+    await sendCard(ctx, waVoteOptionHtml(pending.url), waCancelKeyboard());
+    return;
+  }
+  waPending.delete(userId);
+  await runWaVote(ctx, pending.url, option);
+}
+
+// Hub buttons.
+bot.callbackQuery("menu:more", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, moreHtml(), moreKeyboard());
+});
+
+bot.callbackQuery("menu:wa", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, waHtml(), waKeyboard());
+});
+
+bot.callbackQuery("menu:tg", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, tgHtml(), tgKeyboard());
+});
+
+bot.callbackQuery("menu:ai", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, aiHtml(), aiKeyboard());
+});
+
+// WhatsApp buttons.
+bot.callbackQuery("wa:profile", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  phoneWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `👤 ${t("Send the number")}` });
+  await showCard(ctx, phonePromptHtml(), phonePromptKeyboard());
+});
+
+bot.callbackQuery("wa:react", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  waPending.set(ctx.from.id, { mode: "react", step: "url", url: "" });
+  await ctx.answerCallbackQuery({ text: `🔗 ${t("Send the channel post link")}` });
+  await showCard(ctx, waReactUrlHtml(), waCancelKeyboard());
+});
+
+bot.callbackQuery("wa:vote", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  waPending.set(ctx.from.id, { mode: "vote", step: "url", url: "" });
+  await ctx.answerCallbackQuery({ text: `🔗 ${t("Send the channel poll link")}` });
+  await showCard(ctx, waVoteUrlHtml(), waCancelKeyboard());
+});
+
+bot.callbackQuery("wa:cancel", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showCard(ctx, waHtml(), waKeyboard());
+});
+
+bot.callbackQuery(/^wa:emoji:(.+)$/, async (ctx) => {
+  const userId = ctx.from.id;
+  const emoji = ctx.match[1] ?? "";
+  const pending = waPending.get(userId);
+  if (!pending || pending.mode !== "react" || !pending.url) {
+    await ctx.answerCallbackQuery({ text: t("Start the reaction again."), show_alert: true });
+    return;
+  }
+  waPending.delete(userId);
+  await ctx.answerCallbackQuery({ text: `🔥 ${t("Sending the reaction")}…` });
+  await runWaReact(ctx, pending.url, emoji);
+});
+
+// Telegram buttons.
+bot.callbackQuery("tg:stickers", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  stickerWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🔍 ${t("Send a word")}` });
+  await showCard(ctx, tgStickersPromptHtml(), tgCancelKeyboard());
+});
+
+bot.callbackQuery("tg:pack", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  tgPackWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🧩 ${t("Send the sticker pack link or name")}` });
+  await showCard(ctx, tgPackPromptHtml(), tgCancelKeyboard());
+});
+
+bot.callbackQuery("tg:id", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  await showTelegramId(ctx, true);
+});
+
+// AI buttons.
+bot.callbackQuery(/^ai:(chat|hd|bg|prompt)$/, async (ctx) => {
+  const action = ctx.match[1] as "chat" | ImageTool;
+  if (action === "chat") {
+    clearNewInput(ctx.from.id);
+    aiWaiting.add(ctx.from.id);
+    await ctx.answerCallbackQuery({ text: `💬 ${t("Send your question")}` });
+    await showCard(ctx, aiChatPromptHtml(), aiChatKeyboard());
+    return;
+  }
+  await startImageTool(ctx, action, true);
+});
+
+// Info and fun buttons.
+bot.callbackQuery("info:weather", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  weatherWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🌤 ${t("Send a city name")}` });
+  await showCard(ctx, weatherPromptHtml(), weatherKeyboard());
+});
+
+bot.callbackQuery("info:lyrics", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  lyricsWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `🎤 ${t("Send the song name")}` });
+  await showCard(ctx, lyricsPromptHtml(), lyricsKeyboard());
+});
+
+bot.callbackQuery("info:yt", async (ctx) => {
+  clearNewInput(ctx.from.id);
+  youtubeWaiting.add(ctx.from.id);
+  await ctx.answerCallbackQuery({ text: `▶️ ${t("Send the channel name")}` });
+  await showCard(ctx, youtubePromptHtml(), youtubeKeyboard());
+});
+
+bot.callbackQuery("info:quote", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await runQuote(ctx);
+});
+
+// Commands for the extra tools.
+bot.command(["more", "tools"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  if (ctx.from) clearNewInput(ctx.from.id);
+  await sendCard(ctx, moreHtml(), moreKeyboard());
+});
+
+bot.command(["wa", "whatsapp"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  if (ctx.from) clearNewInput(ctx.from.id);
+  await sendCard(ctx, waHtml(), waKeyboard());
+});
+
+bot.command(["tg", "telegram"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  if (ctx.from) clearNewInput(ctx.from.id);
+  await sendCard(ctx, tgHtml(), tgKeyboard());
+});
+
+bot.command(["ai", "ask"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) {
+      clearNewInput(ctx.from.id);
+      aiWaiting.add(ctx.from.id);
+    }
+    await sendCard(ctx, aiChatPromptHtml(), aiChatKeyboard());
+    return;
+  }
+  await runAiChat(ctx, payload);
+});
+
+bot.command(["weather", "w"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) {
+      clearNewInput(ctx.from.id);
+      weatherWaiting.add(ctx.from.id);
+    }
+    await sendCard(ctx, weatherPromptHtml(), weatherKeyboard());
+    return;
+  }
+  await runWeather(ctx, payload);
+});
+
+bot.command(["lyrics", "lyric"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) {
+      clearNewInput(ctx.from.id);
+      lyricsWaiting.add(ctx.from.id);
+    }
+    await sendCard(ctx, lyricsPromptHtml(), lyricsKeyboard());
+    return;
+  }
+  await runLyrics(ctx, payload);
+});
+
+bot.command(["yt", "youtube"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) {
+      clearNewInput(ctx.from.id);
+      youtubeWaiting.add(ctx.from.id);
+    }
+    await sendCard(ctx, youtubePromptHtml(), youtubeKeyboard());
+    return;
+  }
+  await runYoutube(ctx, payload);
+});
+
+bot.command("quote", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await runQuote(ctx);
+});
+
+bot.command("hd", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await startImageTool(ctx, "hd", false);
+});
+
+bot.command(["bg", "removebg"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await startImageTool(ctx, "bg", false);
+});
+
+bot.command(["imgprompt", "toprompt"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  await startImageTool(ctx, "prompt", false);
+});
+
+bot.command(["stickers", "sticker"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) {
+      clearNewInput(ctx.from.id);
+      stickerWaiting.add(ctx.from.id);
+    }
+    await sendCard(ctx, tgStickersPromptHtml(), tgCancelKeyboard());
+    return;
+  }
+  await runStickerSearch(ctx, payload);
+});
+
+bot.command(["tgpack", "stickerset"], async (ctx) => {
+  if (!(await guard(ctx))) return;
+  const payload = ctx.match?.trim() ?? "";
+  if (!payload) {
+    if (ctx.from) {
+      clearNewInput(ctx.from.id);
+      tgPackWaiting.add(ctx.from.id);
+    }
+    await sendCard(ctx, tgPackPromptHtml(), tgCancelKeyboard());
+    return;
+  }
+  await runTgPack(ctx, payload);
+});
+
+bot.command("id", async (ctx) => {
+  if (!(await guard(ctx))) return;
+  if (ctx.from) clearNewInput(ctx.from.id);
+  await showTelegramId(ctx, false);
+});
+
 bot.command(["ip", "ipinfo"], async (ctx) => {
   if (!(await guard(ctx))) return;
   const payload = ctx.match?.trim() ?? "";
@@ -2105,6 +2898,36 @@ bot.on("message:text", async (ctx) => {
     return;
   }
 
+  // After an extra tool button, the next message is its input.
+  if (from && !text.startsWith("/") && aiWaiting.delete(from.id)) {
+    await runAiChat(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && weatherWaiting.delete(from.id)) {
+    await runWeather(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && lyricsWaiting.delete(from.id)) {
+    await runLyrics(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && youtubeWaiting.delete(from.id)) {
+    await runYoutube(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && tgPackWaiting.delete(from.id)) {
+    await runTgPack(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && stickerWaiting.delete(from.id)) {
+    await runStickerSearch(ctx, text);
+    return;
+  }
+  if (from && !text.startsWith("/") && waPending.has(from.id)) {
+    await handleWaText(ctx, text);
+    return;
+  }
+
   // After a dev tool button, the next message is its input.
   if (from && !text.startsWith("/") && ipWaiting.delete(from.id)) {
     await runIp(ctx, text);
@@ -2193,6 +3016,14 @@ bot.on("message:document", async (ctx) => {
   if (!(await guard(ctx))) return;
 
   const doc = ctx.message.document;
+  // A photo sent as a file after an image tool button goes to that tool.
+  const pendingImageTool = from ? imageToolWaiting.get(from.id) : undefined;
+  if (from && pendingImageTool && (doc.mime_type ?? "").startsWith("image/")) {
+    imageToolWaiting.delete(from.id);
+    const name = doc.file_name ?? `photo-${doc.file_unique_id}.jpg`;
+    await runImageTool(ctx, pendingImageTool, doc.file_id, name, doc.mime_type ?? "image/jpeg");
+    return;
+  }
   // A file sent after the MP4 to MP3 button goes to the converter.
   if (from && convWaiting.delete(from.id)) {
     const doc = ctx.message.document;
@@ -2268,6 +3099,20 @@ await bot.api
     { command: "whois", description: "Registration data of a domain" },
     { command: "head", description: "Headers and security of a website" },
     { command: "ss", description: "Picture of a website" },
+    { command: "more", description: "WhatsApp, Telegram, AI, weather and more" },
+    { command: "wa", description: "WhatsApp profile and channel tools" },
+    { command: "tg", description: "Telegram sticker packs and IDs" },
+    { command: "ai", description: "Ask the AI a question" },
+    { command: "hd", description: "Enhance a photo to HD" },
+    { command: "bg", description: "Remove the background from a photo" },
+    { command: "imgprompt", description: "Get a prompt from a photo" },
+    { command: "weather", description: "Weather for a city" },
+    { command: "lyrics", description: "Find song lyrics" },
+    { command: "yt", description: "YouTube channel info" },
+    { command: "quote", description: "Random quote" },
+    { command: "stickers", description: "Search sticker packs" },
+    { command: "tgpack", description: "Info for a Telegram sticker pack" },
+    { command: "id", description: "Show your Telegram IDs" },
     { command: "help", description: "How to use this bot" },
     { command: "check", description: "Alias for ? <numbers>" },
     { command: "broadcast", description: "Send a message to all users/chats" },
