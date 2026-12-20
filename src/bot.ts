@@ -80,8 +80,6 @@ import {
   shotHtml,
   shotKeyboard,
   type CreatorView,
-  inviteHtml,
-  inviteKeyboard,
 } from "./menu.js";
 import { OmegaError, websiteShot, whatsappProfile } from "./omega.js";
 import { DevError, dnsLookup, domainLookup, headerScan, ipLookup, parsePhone } from "./devtools.js";
@@ -122,13 +120,7 @@ import { getMail, getPrefs, mailMinutesLeft, putMail, setPrefs, type MailPrefs }
 import { searchVideos, XvError, type XvItem } from "./xvideos.js";
 import { migrate } from "./db.js";
 import { restoreUsers, userBackupEnabled } from "./userBackup.js";
-import {
-  addReferral,
-  confirmReferral,
-  ensureUser,
-  INVITES_NEEDED,
-  referralCount,
-} from "./billing.js";
+import { ensureUser } from "./billing.js";
 import {
   DEFAULT_VOICE,
   textToSpeech,
@@ -154,8 +146,8 @@ try {
 
 await migrate();
 
-// Load the users and invite counts saved off the box, so a redeploy on a host
-// with an ephemeral disk keeps every referral.
+// Load the users saved off the box, so a redeploy on a host with an ephemeral
+// disk keeps the user list.
 if (userBackupEnabled()) {
   await restoreUsers();
 } else {
@@ -318,50 +310,8 @@ async function sendMenu(ctx: Context): Promise<void> {
   lastCard.set(sent.chat.id, sent.message_id);
 }
 
-// ---------------------------------------------------------------------------
-// Invites
-// ---------------------------------------------------------------------------
-
 // The owner's share link. It stays plain text so it copies cleanly.
 const SHARE_LINK = "https://me.solare.cc/r/fnmqfy9v";
-
-function referralLink(username: string | undefined, userId: number): string {
-  return `https://t.me/${username ?? "srankcheck_bot"}?start=ref_${userId}`;
-}
-
-/** Tell the inviter when one of their friends joins. */
-async function rewardReferral(invitee: number): Promise<void> {
-  try {
-    const paid = await confirmReferral(invitee);
-    if (!paid) return;
-    await bot.api
-      .sendMessage(
-        paid.inviter,
-        [
-          `🎉 <b>${t("A friend joined")}</b>`,
-          "",
-          t("Your invite counts. Invite 4 friends to unlock the tools."),
-        ].join("\n"),
-        { parse_mode: "HTML" },
-      )
-      .catch(() => undefined);
-  } catch (error) {
-    console.warn("Referral payout failed:", error instanceof Error ? error.message : error);
-  }
-}
-
-/** The invite card: the user's link and how many friends still must join. */
-async function sendInvite(ctx: Context): Promise<void> {
-  const userId = ctx.from?.id;
-  if (userId === undefined) return;
-  await ensureUser(userId, ctx.from?.username);
-  const joined = await referralCount(userId);
-  await showCard(
-    ctx,
-    inviteHtml(joined, INVITES_NEEDED, referralLink(ctx.me.username, userId)),
-    inviteKeyboard(),
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Temporary Gmail (emailnator.com)
@@ -435,12 +385,6 @@ async function guard(ctx: Context): Promise<boolean> {
     }
   }
 
-  await rewardReferral(from.id);
-  // The tools stay locked until 4 invited people join and verify.
-  if ((await referralCount(from.id)) < INVITES_NEEDED) {
-    await sendInvite(ctx);
-    return false;
-  }
   return true;
 }
 
@@ -466,17 +410,6 @@ bot.on("callback_query", async (ctx, next) => {
       await sendJoinPrompt(ctx, false);
       return;
     }
-  }
-
-  if ((await referralCount(from.id)) < INVITES_NEEDED) {
-    await ctx
-      .answerCallbackQuery({
-        text: `🎁 ${t("Invite 4 friends to unlock the tools.")}`,
-        show_alert: true,
-      })
-      .catch(() => undefined);
-    await sendInvite(ctx);
-    return;
   }
 
   await next();
@@ -661,19 +594,7 @@ bot.command("broadcast", async (ctx) => {
 
 bot.command("start", async (ctx) => {
   const from = ctx.from;
-  const payload = ctx.match?.trim() ?? "";
-  if (from) {
-    await ensureUser(from.id, from.username);
-    const match = /^(?:ref|refer)[_-]?(\d{3,})$/i.exec(payload);
-    if (match) {
-      const inviter = Number(match[1]);
-      if (Number.isSafeInteger(inviter) && inviter > 0 && inviter !== from.id) {
-        await addReferral(from.id, inviter).catch((error: unknown) => {
-          console.warn("Could not save the referral:", error instanceof Error ? error.message : error);
-        });
-      }
-    }
-  }
+  if (from) await ensureUser(from.id, from.username);
   if (!(await guard(ctx))) return;
   await sendMenu(ctx);
 });
@@ -2092,14 +2013,6 @@ bot.command("check", async (ctx) => {
   await handleNumbers(ctx, payload);
 });
 
-// ---------------------------------------------------------------------------
-// Invites
-// ---------------------------------------------------------------------------
-
-bot.command(["refer", "invite", "balance"], async (ctx) => {
-  await sendInvite(ctx);
-});
-
 // The share message. It has no parse mode, so the link stays plain text.
 bot.command("share", async (ctx) => {
   await ctx.reply(
@@ -2130,8 +2043,6 @@ bot.callbackQuery("verify_join", async (ctx) => {
 
   await ctx.answerCallbackQuery({ text: `✅ ${t("Verified")}` });
   await ensureUser(from.id, from.username);
-  await rewardReferral(from.id);
-  const unlocked = (await referralCount(from.id)) >= INVITES_NEEDED;
 
   try {
     if (ctx.callbackQuery.message?.photo) {
@@ -2142,8 +2053,7 @@ bot.callbackQuery("verify_join", async (ctx) => {
   } catch {
     await ctx.reply(verifiedHtml(), { parse_mode: "HTML" });
   }
-  if (unlocked) await showCard(ctx, menuHtml(), menuKeyboard());
-  else await sendInvite(ctx);
+  await showCard(ctx, menuHtml(), menuKeyboard());
 });
 
 bot.on("message:text", async (ctx) => {
@@ -2346,7 +2256,6 @@ await bot.api
   .setMyCommands([
     { command: "start", description: "Start the bot" },
     { command: "menu", description: "Open the tool menu" },
-    { command: "invite", description: "Your invite link and progress" },
     { command: "share", description: "Free panel and VPS link" },
     { command: "mail", description: "Free Gmail address and inbox" },
     { command: "play", description: "Search and download music" },

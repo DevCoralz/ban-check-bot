@@ -1,7 +1,7 @@
-// Off-box backup of the users and referral rows.
+// Off-box backup of the users table.
 //
 // Render's free plan throws the container disk away on every deploy, so the
-// local SQLite file alone loses every invite count. When a GitHub gist and a
+// local SQLite file alone loses the user list. When a GitHub gist and a
 // token are configured, the users table is copied to that gist after each
 // change and loaded back on boot. Turso (see db.ts) takes over when it is set,
 // and this backup then does nothing.
@@ -18,11 +18,6 @@ interface GistConfig {
 interface UserRow {
   id: number;
   username?: string | null;
-  credits?: number;
-  referrer?: number | null;
-  referral_paid?: number;
-  last_claim?: number;
-  payments_blocked?: number;
   created_at?: number;
 }
 
@@ -75,41 +70,17 @@ export async function restoreUsers(): Promise<number> {
     for (const row of rows) {
       const id = Number(row?.id);
       if (!Number.isSafeInteger(id) || id === 0) continue;
-      const referrer = Number(row.referrer);
       await run(
-        `INSERT INTO users
-           (id, username, credits, referrer, referral_paid, last_claim, payments_blocked, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO users (id, username, created_at)
+         VALUES (?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           username        = COALESCE(users.username, excluded.username),
-           referrer        = COALESCE(excluded.referrer, users.referrer),
-           referral_paid   = MAX(users.referral_paid, excluded.referral_paid),
-           credits         = MAX(users.credits, excluded.credits),
-           last_claim      = MAX(users.last_claim, excluded.last_claim),
-           payments_blocked = MAX(users.payments_blocked, excluded.payments_blocked),
-           created_at      = CASE WHEN users.created_at > 0 THEN users.created_at
-                                 ELSE excluded.created_at END`,
-        [
-          id,
-          row.username ?? null,
-          Number(row.credits ?? 0) || 0,
-          Number.isSafeInteger(referrer) && referrer > 0 ? referrer : null,
-          Number(row.referral_paid ?? 0) ? 1 : 0,
-          Number(row.last_claim ?? 0) || 0,
-          Number(row.payments_blocked ?? 0) ? 1 : 0,
-          Number(row.created_at ?? 0) || Date.now(),
-        ],
+           username   = COALESCE(users.username, excluded.username),
+           created_at = CASE WHEN users.created_at > 0 THEN users.created_at
+                             ELSE excluded.created_at END`,
+        [id, row.username ?? null, Number(row.created_at ?? 0) || Date.now()],
       );
       restored += 1;
     }
-
-    // Rebuild the referral links from the users table, since the invite count
-    // reads the referrals table too.
-    await run(
-      `INSERT INTO referrals (invitee, referrer, coins, created_at)
-       SELECT id, referrer, 0, created_at FROM users WHERE referrer IS NOT NULL
-       ON CONFLICT(invitee) DO UPDATE SET referrer = excluded.referrer`,
-    );
 
     if (restored > 0) console.log(`→ Restored ${restored} user(s) from the backup`);
     return restored;
@@ -131,7 +102,7 @@ async function saveNow(): Promise<void> {
   saving = true;
   try {
     const rows = await all<Record<string, unknown>>(
-      "SELECT id, username, credits, referrer, referral_paid, last_claim, payments_blocked, created_at FROM users",
+      "SELECT id, username, created_at FROM users",
     );
     const content = `${JSON.stringify({ updated_at: new Date().toISOString(), users: rows }, null, 2)}\n`;
     const response = await fetch(`https://api.github.com/gists/${gist.id}`, {

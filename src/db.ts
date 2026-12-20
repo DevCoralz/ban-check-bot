@@ -1,4 +1,4 @@
-// Small SQLite database for users and referrals.
+// Small SQLite database for the bot's user list.
 //
 // On a host with an ephemeral disk (Render free) the data must live outside the
 // container, so Turso (hosted SQLite) is used when TURSO_DATABASE_URL is set.
@@ -14,12 +14,12 @@ export function db(): Client {
   const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
   if (url) {
     client = createClient({ url, authToken });
-    console.log("→ Credits database: Turso");
+    console.log("→ Users database: Turso");
   } else {
     mkdirSync("data", { recursive: true });
     client = createClient({ url: "file:data/srank.db" });
     console.warn(
-      "⚠ TURSO_DATABASE_URL is not set: invites are kept in data/srank.db and will be lost when the container is replaced.",
+      "⚠ TURSO_DATABASE_URL is not set: users are kept in data/srank.db and will be lost when the container is replaced.",
     );
   }
   return client;
@@ -29,49 +29,20 @@ const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS users (
      id INTEGER PRIMARY KEY,
      username TEXT,
-     credits INTEGER NOT NULL DEFAULT 0,
-     referrer INTEGER,
-     referral_paid INTEGER NOT NULL DEFAULT 0,
-     last_claim INTEGER NOT NULL DEFAULT 0,
-     payments_blocked INTEGER NOT NULL DEFAULT 0,
-     created_at INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE TABLE IF NOT EXISTS referrals (
-     invitee INTEGER PRIMARY KEY,
-     referrer INTEGER NOT NULL,
-     coins INTEGER NOT NULL DEFAULT 0,
-     created_at INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE TABLE IF NOT EXISTS settings (
-     key TEXT PRIMARY KEY,
-     value TEXT NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS products (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     name TEXT NOT NULL,
-     price INTEGER NOT NULL,
-     files TEXT NOT NULL,
-     active INTEGER NOT NULL DEFAULT 1,
-     created_at INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE TABLE IF NOT EXISTS purchases (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     user_id INTEGER NOT NULL,
-     product_id INTEGER NOT NULL,
-     price INTEGER NOT NULL,
-     created_at INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE TABLE IF NOT EXISTS payments (
-     reference TEXT PRIMARY KEY,
-     user_id INTEGER NOT NULL,
-     naira INTEGER NOT NULL,
-     coins INTEGER NOT NULL,
-     status TEXT NOT NULL,
      created_at INTEGER NOT NULL DEFAULT 0
    )`,
 ];
 
+// Tables left over from the removed invite and wallet systems.
+const DROP: string[] = [
+  "DROP TABLE IF EXISTS referrals",
+  "DROP TABLE IF EXISTS products",
+  "DROP TABLE IF EXISTS purchases",
+  "DROP TABLE IF EXISTS payments",
+];
+
 export async function migrate(): Promise<void> {
+  for (const sql of DROP) await db().execute(sql).catch(() => undefined);
   for (const sql of SCHEMA) await db().execute(sql);
 }
 

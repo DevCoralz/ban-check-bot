@@ -63,7 +63,6 @@ export function menuHtml(): string {
     `🎬 ${t("Video gen")} — ${t("AI clip with sound")}`,
     `🛠 ${t("Dev tools")} — ${t("IP, phone, DNS, WHOIS, headers")}`,
     "",
-    `🎁 ${t("Invite")} 4 ${t("friends to unlock the tools")}`,
     `<i>${t("Choose a tool below.")}</i>`,
   ].join("\n");
 
@@ -1244,38 +1243,5 @@ export function inboxKeyboard(messages: InboxMessage[]): InlineKeyboard {
   });
   button(keyboard, `🔄 ${t("Refresh")}`, "mail:inbox", "success");
   button(keyboard, `⬅️ ${t("Back")}`, "menu:mail", "danger");
-  return keyboard;
-}
-
-// ---------------------------------------------------------------------------
-// Invite gate
-// ---------------------------------------------------------------------------
-
-/** The invite card. It shows the link and how many friends still must join. */
-export function inviteHtml(joined: number, needed: number, link: string): string {
-  const left = Math.max(0, needed - joined);
-  const inner = [
-    `<b>${t("Invite and unlock")}</b>`,
-    "",
-    t("Invite 4 friends to use the bot. A friend counts after they join the channels."),
-    "",
-    `${t("Joined with your link")}: <b>${joined}</b> / ${needed}`,
-    left > 0 ? `${t("Still to join")}: <b>${left}</b>` : `✅ ${t("Unlocked")}`,
-  ].join("\n");
-
-  return [
-    `🎁 <b>${t("Invite")}</b>`,
-    "",
-    quote(box(inner)),
-    "",
-    `<b>${t("Your invite link")}</b>`,
-    `<code>${escapeHtml(link)}</code>`,
-    `<i>${t("Tap the link to copy it, then send it to a friend.")}</i>`,
-  ].join("\n");
-}
-
-export function inviteKeyboard(): InlineKeyboard {
-  const keyboard = new InlineKeyboard();
-  button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
   return keyboard;
 }
