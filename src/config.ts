@@ -13,7 +13,6 @@ export interface ChannelConfig {
 
 const DEFAULT_CHANNELS: ChannelConfig[] = [
   { chatId: "@srankempire", label: "Srank Empire", url: "https://t.me/srankempire" },
-  { chatId: "@kagextech", label: "KageX Tech", url: "https://t.me/kagextech" },
 ];
 
 function parseChannels(raw: string | undefined): ChannelConfig[] {
