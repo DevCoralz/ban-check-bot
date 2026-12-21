@@ -33,14 +33,9 @@ function parseChannels(raw: string | undefined): ChannelConfig[] {
 
 export interface Config {
   botToken: string;
-  checker: "wa" | "mock" | "http";
-  checkerUrl?: string;
-  checkerToken?: string;
   allowedUserIds: Set<number>;
   /** From TELEGRAM_CHAT_ID: the chat treated as the owner's and notified on start. */
   ownerChatId?: number;
-  concurrency: number;
-  delayMs: number;
   /** Channels a user must join before using the bot. Empty disables the gate. */
   channels: ChannelConfig[];
   /** Optional image shown above the join prompt (from the project root). */
@@ -64,25 +59,12 @@ function parseChatId(raw: string | undefined): number | undefined {
   return Number.isSafeInteger(value) && value !== 0 ? value : undefined;
 }
 
-function parsePositiveInt(raw: string | undefined, fallback: number): number {
-  const value = Number(raw);
-  return Number.isInteger(value) && value > 0 ? value : fallback;
-}
-
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const botToken = (env.BOT_TOKEN ?? env.TELEGRAM_BOT_TOKEN)?.trim();
   if (!botToken) {
     throw new ConfigError(
       "Bot token is missing. Add TELEGRAM_BOT_TOKEN to this project's secrets (or set BOT_TOKEN in .env).",
     );
-  }
-
-  const rawChecker = env.CHECKER?.trim().toLowerCase();
-  const checker: Config["checker"] =
-    rawChecker === "http" ? "http" : rawChecker === "mock" ? "mock" : "wa";
-  const checkerUrl = env.CHECKER_URL?.trim() || undefined;
-  if (checker === "http" && !checkerUrl) {
-    throw new ConfigError("CHECKER=http requires CHECKER_URL to point at your checker endpoint.");
   }
 
   const ownerChatId = parseChatId(env.TELEGRAM_CHAT_ID);
@@ -95,19 +77,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     botToken,
-    checker,
-    checkerUrl,
-    checkerToken: env.CHECKER_TOKEN?.trim() || undefined,
     allowedUserIds,
     ownerChatId,
-    concurrency: Math.min(parsePositiveInt(env.CHECK_CONCURRENCY, 2), 5),
-    delayMs: parsePositiveInt(env.CHECK_DELAY_MS, 1200),
     channels: parseChannels(env.REQUIRED_CHANNELS),
     gateImage: env.GATE_IMAGE?.trim() || resolveDefaultGateImage(),
   };
 }
 
-/** Use the bundled UI image when one exists, without needing configuration. */
+/** Use the bundled join image when one exists, without needing configuration. */
 function resolveDefaultGateImage(): string | undefined {
   for (const candidate of ["assets/gate.jpg", "assets/gate.png", "assets/gate.webp"]) {
     try {
