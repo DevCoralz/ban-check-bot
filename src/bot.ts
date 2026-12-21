@@ -1,6 +1,7 @@
 import "./env.js";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Bot, InlineKeyboard, webhookCallback, type Context } from "grammy";
 import { ConfigError, loadConfig, type Config } from "./config.js";
@@ -13,6 +14,7 @@ import {
   adminConfirmKeyboard,
   adminDoneKeyboard,
   adminDraftKeyboard,
+  adminDescriptionPromptHtml,
   adminHtml,
   adminImagePromptHtml,
   adminInstructionsPromptHtml,
@@ -20,8 +22,10 @@ import {
   adminLinkPromptHtml,
   adminPendingHtml,
   adminPendingKeyboard,
+  adminProofPromptHtml,
   adminRewardPromptHtml,
   adminSkipKeyboard,
+  adminSlotsPromptHtml,
   adminTasksHtml,
   adminTasksKeyboard,
   adminTitlePromptHtml,
@@ -63,10 +67,15 @@ import { restoreUsers, userBackupEnabled } from "./userBackup.js";
 import { ensureUser } from "./billing.js";
 import {
   acceptRules,
+  approveSubmission,
+  backfillTaskRewards,
+  approveUserTask,
   countPendingSubmissions,
+  countPendingUserTasks,
   createSubmission,
   createTask,
   deleteTask,
+  endTaskWithRefund,
   formatReward,
   getPayout,
   getSubmission,
@@ -76,22 +85,72 @@ import {
   listActiveTasks,
   listAllTasks,
   listPendingSubmissions,
+  listPendingUserTasks,
   listUserSubmissions,
   parseReward,
   payoutLabel,
   recordReferral,
+  rejectSubmission,
+  rejectUserTask,
   savePayout,
   setReviewNote,
-  setSubmissionStatus,
   setTaskActive,
+  setTaskReviewNote,
+  taskSubmitBlock,
   type PayoutMethod,
   type RewardCurrency,
   type SubmissionView,
   type Task,
 } from "./tasks.js";
 import { restoreTasks } from "./taskBackup.js";
-import { notifyAdminsReview } from "./review.js";
+import { notifyAdminsReview, sendAdminCard } from "./review.js";
 import { handleMiniApp } from "./miniapp.js";
+import {
+  adminPendingItemsHtml,
+  adminPendingItemsKeyboard,
+  adminPendingUserTasksHtml,
+  adminPendingUserTasksKeyboard,
+  adminPendingWithdrawalsHtml,
+  adminPendingWithdrawalsKeyboard,
+  adminSettingPromptHtml,
+  adminSettingsHtml,
+  adminSettingsKeyboard,
+  itemApprovedSellerHtml,
+  itemRejectedSellerHtml,
+  itemReviewHtml,
+  itemReviewKeyboard,
+  userTaskApprovedCreatorHtml,
+  userTaskEndedCreatorHtml,
+  userTaskPendingCreatorHtml,
+  userTaskRejectedCreatorHtml,
+  userTaskReviewHtml,
+  userTaskReviewKeyboard,
+  withdrawalPaidUserHtml,
+  withdrawalRejectedUserHtml,
+  withdrawalRequestedUserHtml,
+  withdrawalReviewHtml,
+  withdrawalReviewKeyboard,
+} from "./cards.js";
+import {
+  approveItem,
+  countPendingItems,
+  getItem,
+  listPendingItems,
+  rejectItem,
+  setItemNote,
+} from "./store.js";
+import {
+  approveWithdrawal,
+  countPendingWithdrawals,
+  getPayoutSettings,
+  getWithdrawal,
+  listPendingWithdrawals,
+  rejectWithdrawal,
+  setPayoutLimit,
+  setWithdrawalNote,
+  verifyTopup,
+} from "./wallet.js";
+import { paystackSecretKey } from "./paystack.js";
 
 let config: Config;
 try {
@@ -114,6 +173,8 @@ if (userBackupEnabled()) {
   console.warn("⚠ No Turso and no gist backup: data is only on the container disk.");
 }
 await restoreTasks();
+const backfilled = await backfillTaskRewards().catch(() => 0);
+if (backfilled > 0) console.log(`→ Added ${backfilled} old task reward(s) to wallet balances`);
 
 const bot = new Bot(config.botToken);
 
@@ -143,9 +204,12 @@ const channelChatIds = new Set<number>();
 // ---------------------------------------------------------------------------
 
 interface TaskDraft {
-  step: "title" | "instructions" | "image" | "link" | "reward";
+  step: "title" | "description" | "image" | "instructions" | "slots" | "proof" | "reward" | "link";
   title?: string;
+  description?: string;
   instructions?: string;
+  proof?: string;
+  slotsTotal?: number;
   imageFileId?: string;
   link?: string;
   rewardAmount?: number;
@@ -168,8 +232,10 @@ const taskSubmitWaiting = new Map<number, number>();
 const payoutDraft = new Map<number, PayoutDraft>();
 // User -> task id to continue after agreeing to the rules or after payout save.
 const taskResume = new Map<number, number>();
-// Admin -> submission id waiting for a rejection reason.
-const rejectNotePending = new Map<number, number>();
+// Admin -> a rejected item (submission, user task, store item, withdrawal) waiting for a reason.
+const adminReasonPending = new Map<number, { kind: "sub" | "task" | "item" | "wd"; id: number }>();
+// Admin -> payout setting being typed ("min" or "max").
+const settingDraft = new Map<number, "min" | "max">();
 
 /** Clear the input state of every task flow before starting another one. */
 function clearNewInput(userId: number): void {
@@ -177,7 +243,8 @@ function clearNewInput(userId: number): void {
   taskSubmitWaiting.delete(userId);
   payoutDraft.delete(userId);
   taskResume.delete(userId);
-  rejectNotePending.delete(userId);
+  adminReasonPending.delete(userId);
+  settingDraft.delete(userId);
 }
 
 // ---------------------------------------------------------------------------
@@ -764,13 +831,10 @@ async function startTaskSubmit(ctx: Context, taskId: number): Promise<void> {
     await showCard(ctx, taskRulesHtml(), taskRulesKeyboard());
     return;
   }
-  const last = await latestSubmissionFor(userId, taskId);
-  if (last?.status === "pending") {
-    await sendCard(ctx, quote(`⏳ ${t("Your submission for this task is still under review.")}`), taskBackKeyboard());
-    return;
-  }
-  if (last?.status === "approved") {
-    await sendCard(ctx, quote(`✅ ${t("The admin already accepted this task.")}`), taskBackKeyboard());
+  const block = await taskSubmitBlock(userId, task);
+  if (block) {
+    const emoji = block.code === "pending" ? "⏳" : block.code === "approved" ? "✅" : "✖";
+    await sendCard(ctx, quote(`${emoji} ${t(block.error)}`), taskBackKeyboard());
     return;
   }
   const payout = await getPayout(userId);
@@ -806,13 +870,10 @@ async function handleTaskScreenshot(ctx: Context, fileId: string, note?: string)
     await sendCard(ctx, payoutHtml(), payoutKeyboard());
     return;
   }
-  const last = await latestSubmissionFor(from.id, taskId);
-  if (last?.status === "pending" || last?.status === "approved") {
-    const message =
-      last.status === "approved"
-        ? `✅ ${t("The admin already accepted this task.")}`
-        : `⏳ ${t("Your submission for this task is still under review.")}`;
-    await sendCard(ctx, quote(message), taskBackKeyboard());
+  const block = await taskSubmitBlock(from.id, task);
+  if (block) {
+    const emoji = block.code === "pending" ? "⏳" : block.code === "approved" ? "✅" : "✖";
+    await sendCard(ctx, quote(`${emoji} ${t(block.error)}`), taskBackKeyboard());
     return;
   }
 
@@ -955,14 +1016,57 @@ async function requireAdminCallback(ctx: Context): Promise<boolean> {
 }
 
 async function showAdminHome(ctx: Context): Promise<void> {
-  const pending = await countPendingSubmissions();
-  const tasks = await listAllTasks();
-  await showCard(ctx, adminHtml(pending, tasks.length), adminKeyboard(pending));
+  const [pendingSubs, pendingTasks, pendingItems, pendingWithdrawals, tasks] = await Promise.all([
+    countPendingSubmissions(),
+    countPendingUserTasks(),
+    countPendingItems(),
+    countPendingWithdrawals(),
+    listAllTasks(),
+  ]);
+  const counts = {
+    pendingSubs,
+    pendingTasks,
+    pendingItems,
+    pendingWithdrawals,
+    taskCount: tasks.length,
+  };
+  await showCard(ctx, adminHtml(counts), adminKeyboard(counts));
 }
 
 async function showAdminTasks(ctx: Context): Promise<void> {
   const tasks = await listAllTasks();
   await showCard(ctx, adminTasksHtml(tasks), adminTasksKeyboard(tasks));
+}
+
+async function showAdminTaskConfirm(ctx: Context, draft: TaskDraft): Promise<void> {
+  if (
+    !draft.title ||
+    !draft.description ||
+    !draft.instructions ||
+    !draft.proof ||
+    draft.slotsTotal === undefined ||
+    draft.rewardAmount === undefined ||
+    draft.rewardCurrency === undefined
+  ) {
+    if (ctx.from) taskAdminDraft.delete(ctx.from.id);
+    await showAdminHome(ctx);
+    return;
+  }
+  draft.step = "link";
+  await sendCard(
+    ctx,
+    adminConfirmHtml({
+      title: draft.title,
+      description: draft.description,
+      instructions: draft.instructions,
+      proof: draft.proof,
+      imageFileId: draft.imageFileId,
+      link: draft.link,
+      slotsTotal: draft.slotsTotal,
+      rewardLabel: formatReward(draft.rewardAmount, draft.rewardCurrency),
+    }),
+    adminConfirmKeyboard(),
+  );
 }
 
 async function handleAdminDraftText(ctx: Context, draft: TaskDraft, text: string): Promise<void> {
@@ -973,8 +1077,28 @@ async function handleAdminDraftText(ctx: Context, draft: TaskDraft, text: string
       return;
     }
     draft.title = value;
-    draft.step = "instructions";
-    await sendCard(ctx, adminInstructionsPromptHtml(value), adminDraftKeyboard());
+    draft.step = "description";
+    await sendCard(ctx, adminDescriptionPromptHtml(value), adminDraftKeyboard());
+    return;
+  }
+  if (draft.step === "description") {
+    const value = text.trim();
+    if (value.length < 5 || value.length > 300) {
+      await sendCard(ctx, quote(`✖ ${t("Send a task description with 5 to 300 letters.")}`), adminDraftKeyboard());
+      return;
+    }
+    draft.description = value;
+    draft.step = "image";
+    await sendCard(ctx, adminImagePromptHtml(), adminSkipKeyboard());
+    return;
+  }
+  if (draft.step === "image") {
+    if (/^skip$/i.test(text)) {
+      draft.step = "instructions";
+      await sendCard(ctx, adminInstructionsPromptHtml(), adminDraftKeyboard());
+      return;
+    }
+    await sendCard(ctx, quote(`✖ ${t("Send a photo, or tap Skip.")}`), adminSkipKeyboard());
     return;
   }
   if (draft.step === "instructions") {
@@ -988,25 +1112,50 @@ async function handleAdminDraftText(ctx: Context, draft: TaskDraft, text: string
       return;
     }
     draft.instructions = value;
-    draft.step = "image";
-    await sendCard(ctx, adminImagePromptHtml(), adminSkipKeyboard());
+    draft.step = "slots";
+    await sendCard(ctx, adminSlotsPromptHtml(), adminDraftKeyboard());
     return;
   }
-  if (draft.step === "image") {
-    if (/^skip$/i.test(text)) {
-      draft.step = "link";
-      await sendCard(ctx, adminLinkPromptHtml(), adminSkipKeyboard());
+  if (draft.step === "slots") {
+    const value = text.replace(/[\s,]+/g, "");
+    const slots = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isInteger(slots) || slots < 1 || slots > 100000) {
+      await sendCard(ctx, quote(`✖ ${t("Send a whole number from 1 to 100000.")}`), adminDraftKeyboard());
       return;
     }
-    await sendCard(ctx, quote(`✖ ${t("Send a photo, or tap Skip.")}`), adminSkipKeyboard());
+    draft.slotsTotal = slots;
+    draft.step = "proof";
+    await sendCard(ctx, adminProofPromptHtml(), adminDraftKeyboard());
+    return;
+  }
+  if (draft.step === "proof") {
+    const value = text.trim();
+    if (value.length < 5 || value.length > 300) {
+      await sendCard(ctx, quote(`✖ ${t("Say what the user must send as proof (5 to 300 letters).")}`), adminDraftKeyboard());
+      return;
+    }
+    draft.proof = value;
+    draft.step = "reward";
+    await sendCard(ctx, adminRewardPromptHtml(), adminDraftKeyboard());
+    return;
+  }
+  if (draft.step === "reward") {
+    const reward = parseReward(text);
+    if (!reward) {
+      await sendCard(ctx, quote(`✖ ${t("Send the reward like 500 NGN or 2 USD.")}`), adminDraftKeyboard());
+      return;
+    }
+    draft.rewardAmount = reward.amount;
+    draft.rewardCurrency = reward.currency;
+    draft.step = "link";
+    await sendCard(ctx, adminLinkPromptHtml(), adminSkipKeyboard());
     return;
   }
   if (draft.step === "link") {
     const value = text.trim();
     if (/^skip$/i.test(value)) {
       draft.link = undefined;
-      draft.step = "reward";
-      await sendCard(ctx, adminRewardPromptHtml(), adminDraftKeyboard());
+      await showAdminTaskConfirm(ctx, draft);
       return;
     }
     if (!validTaskLink(value)) {
@@ -1018,38 +1167,7 @@ async function handleAdminDraftText(ctx: Context, draft: TaskDraft, text: string
       return;
     }
     draft.link = value;
-    draft.step = "reward";
-    await sendCard(ctx, adminRewardPromptHtml(), adminDraftKeyboard());
-    return;
-  }
-  if (draft.step === "reward") {
-    const reward = parseReward(text);
-    if (!reward) {
-      await sendCard(
-        ctx,
-        quote(`✖ ${t("Send the reward like 500 NGN or 2 USD.")}`),
-        adminDraftKeyboard(),
-      );
-      return;
-    }
-    draft.rewardAmount = reward.amount;
-    draft.rewardCurrency = reward.currency;
-    if (!draft.title || !draft.instructions || !ctx.from) {
-      if (ctx.from) taskAdminDraft.delete(ctx.from.id);
-      await showAdminHome(ctx);
-      return;
-    }
-    await sendCard(
-      ctx,
-      adminConfirmHtml({
-        title: draft.title,
-        instructions: draft.instructions,
-        imageFileId: draft.imageFileId,
-        link: draft.link,
-        rewardLabel: formatReward(reward.amount, reward.currency),
-      }),
-      adminConfirmKeyboard(),
-    );
+    await showAdminTaskConfirm(ctx, draft);
   }
 }
 
@@ -1171,14 +1289,13 @@ bot.callbackQuery("adm:skip", async (ctx) => {
   }
   await ctx.answerCallbackQuery();
   if (draft.step === "image") {
-    draft.step = "link";
-    await showCard(ctx, adminLinkPromptHtml(), adminSkipKeyboard());
+    draft.step = "instructions";
+    await showCard(ctx, adminInstructionsPromptHtml(), adminDraftKeyboard());
     return;
   }
   if (draft.step === "link") {
     draft.link = undefined;
-    draft.step = "reward";
-    await showCard(ctx, adminRewardPromptHtml(), adminDraftKeyboard());
+    await showAdminTaskConfirm(ctx, draft);
     return;
   }
   await showCard(ctx, adminImagePromptHtml(), adminSkipKeyboard());
@@ -1189,7 +1306,10 @@ bot.callbackQuery("adm:publish", async (ctx) => {
   const draft = taskAdminDraft.get(ctx.from.id);
   if (
     !draft?.title ||
+    !draft.description ||
     !draft.instructions ||
+    !draft.proof ||
+    draft.slotsTotal === undefined ||
     draft.rewardAmount === undefined ||
     draft.rewardCurrency === undefined
   ) {
@@ -1198,11 +1318,16 @@ bot.callbackQuery("adm:publish", async (ctx) => {
   }
   const id = await createTask({
     title: draft.title,
+    description: draft.description,
     instructions: draft.instructions,
+    proof: draft.proof,
+    slotsTotal: draft.slotsTotal,
     imageFileId: draft.imageFileId,
     link: draft.link,
     rewardAmount: draft.rewardAmount,
     rewardCurrency: draft.rewardCurrency,
+    reviewStatus: "approved",
+    active: true,
   });
   taskAdminDraft.delete(ctx.from.id);
   await ctx.answerCallbackQuery({ text: `✅ ${t("Task published")}` });
@@ -1282,6 +1407,44 @@ bot.callbackQuery(/^adm:view:(\d+)$/, async (ctx) => {
   await sendReviewCard(ctx, sub);
 });
 
+async function dmUser(userId: number, html: string, keyboard?: InlineKeyboard): Promise<void> {
+  try {
+    await bot.api.sendMessage(userId, html, {
+      parse_mode: "HTML",
+      ...(keyboard ? { reply_markup: keyboard } : {}),
+    });
+  } catch (error) {
+    console.warn(
+      `Could not message user ${userId}:`,
+      error instanceof Error ? error.message : error,
+    );
+  }
+}
+
+async function replyPhotoOrText(
+  ctx: Context,
+  photoFileId: string | undefined,
+  html: string,
+  keyboard?: InlineKeyboard,
+): Promise<void> {
+  if (photoFileId) {
+    try {
+      await ctx.replyWithPhoto(photoFileId, {
+        caption: html,
+        parse_mode: "HTML",
+        ...(keyboard ? { reply_markup: keyboard } : {}),
+      });
+      return;
+    } catch (error) {
+      console.warn("Could not send the photo, sending text:", error instanceof Error ? error.message : error);
+    }
+  }
+  await ctx.reply(html, {
+    parse_mode: "HTML",
+    ...(keyboard ? { reply_markup: keyboard } : {}),
+  });
+}
+
 bot.callbackQuery(/^task:ok:(\d+)$/, async (ctx) => {
   if (!(await requireAdminCallback(ctx))) return;
   const sub = await getSubmission(Number(ctx.match[1] ?? 0));
@@ -1293,27 +1456,20 @@ bot.callbackQuery(/^task:ok:(\d+)$/, async (ctx) => {
     await ctx.answerCallbackQuery({ text: t("This submission was already reviewed."), show_alert: true });
     return;
   }
-  await setSubmissionStatus(sub.id, "approved");
-  const updated = (await getSubmission(sub.id)) ?? sub;
+  const result = await approveSubmission(sub.id);
+  const updated = result.sub ?? sub;
   const payout = await getPayout(sub.userId);
   await ctx.answerCallbackQuery({ text: `✅ ${t("Accepted")}` });
   await editReviewCard(ctx, reviewCardHtml(updated, payout, "approved"));
-  try {
-    await bot.api.sendMessage(
-      sub.userId,
-      taskAcceptedUserHtml(
-        updated.taskTitle,
-        formatReward(updated.taskRewardAmount, updated.taskRewardCurrency),
-        payout ? payoutLabel(payout) : "",
-      ),
-      { parse_mode: "HTML", reply_markup: taskBackKeyboard() },
-    );
-  } catch (error) {
-    console.warn(
-      "Could not notify the user about the accepted task:",
-      error instanceof Error ? error.message : error,
-    );
-  }
+  await dmUser(
+    sub.userId,
+    taskAcceptedUserHtml(
+      updated.taskTitle,
+      formatReward(updated.taskRewardAmount, updated.taskRewardCurrency),
+      payout ? payoutLabel(payout) : "",
+    ),
+    taskBackKeyboard(),
+  );
 });
 
 bot.callbackQuery(/^task:no:(\d+)$/, async (ctx) => {
@@ -1327,23 +1483,12 @@ bot.callbackQuery(/^task:no:(\d+)$/, async (ctx) => {
     await ctx.answerCallbackQuery({ text: t("This submission was already reviewed."), show_alert: true });
     return;
   }
-  await setSubmissionStatus(sub.id, "rejected");
-  const updated = (await getSubmission(sub.id)) ?? sub;
+  const updated = (await rejectSubmission(sub.id)) ?? sub;
   const payout = await getPayout(sub.userId);
   await ctx.answerCallbackQuery({ text: `❌ ${t("Rejected")}` });
   await editReviewCard(ctx, reviewCardHtml(updated, payout, "rejected"));
-  try {
-    await bot.api.sendMessage(sub.userId, taskRejectedUserHtml(updated.taskTitle), {
-      parse_mode: "HTML",
-      reply_markup: taskBackKeyboard(),
-    });
-  } catch (error) {
-    console.warn(
-      "Could not notify the user about the rejected task:",
-      error instanceof Error ? error.message : error,
-    );
-  }
-  rejectNotePending.set(ctx.from.id, sub.id);
+  await dmUser(sub.userId, taskRejectedUserHtml(updated.taskTitle), taskBackKeyboard());
+  adminReasonPending.set(ctx.from.id, { kind: "sub", id: sub.id });
   await ctx
     .reply(
       quote(
@@ -1352,6 +1497,254 @@ bot.callbackQuery(/^task:no:(\d+)$/, async (ctx) => {
       { parse_mode: "HTML" },
     )
     .catch(() => undefined);
+});
+
+// Admin: user-created tasks ------------------------------------------------
+
+bot.callbackQuery("adm:utasks", async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  await ctx.answerCallbackQuery();
+  const tasks = await listPendingUserTasks();
+  await showCard(ctx, adminPendingUserTasksHtml(tasks), adminPendingUserTasksKeyboard(tasks));
+});
+
+bot.callbackQuery(/^adm:utview:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const task = await getTask(Number(ctx.match[1] ?? 0));
+  if (!task || task.creatorId <= 0) {
+    await ctx.answerCallbackQuery({ text: t("Task not found."), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery();
+  await replyPhotoOrText(
+    ctx,
+    task.imageFileId,
+    userTaskReviewHtml(task),
+    task.reviewStatus === "pending" ? userTaskReviewKeyboard(task.id) : undefined,
+  );
+});
+
+bot.callbackQuery(/^utask:ok:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const id = Number(ctx.match[1] ?? 0);
+  const task = await getTask(id);
+  if (!task || task.reviewStatus !== "pending") {
+    await ctx.answerCallbackQuery({ text: t("This task was already reviewed."), show_alert: true });
+    return;
+  }
+  const updated = await approveUserTask(id);
+  await ctx.answerCallbackQuery({ text: `✅ ${t("Task approved")}` });
+  await editReviewCard(
+    ctx,
+    quote(`✅ <b>${t("Task approved")}</b>\n\n#${id} ${escapeHtml(task.title)}\n${t("Users can now see it in Tasks.")}`),
+  );
+  if (updated) await dmUser(task.creatorId, userTaskApprovedCreatorHtml(updated), menuKeyboardFor());
+});
+
+bot.callbackQuery(/^utask:no:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const id = Number(ctx.match[1] ?? 0);
+  const task = await getTask(id);
+  if (!task || task.reviewStatus !== "pending") {
+    await ctx.answerCallbackQuery({ text: t("This task was already reviewed."), show_alert: true });
+    return;
+  }
+  const updated = await rejectUserTask(id);
+  await ctx.answerCallbackQuery({ text: `❌ ${t("Rejected")}` });
+  await editReviewCard(
+    ctx,
+    quote(`❌ <b>${t("Task rejected")}</b>\n\n#${id} ${escapeHtml(task.title)}\n${t("The money was returned to the creator.")}`),
+  );
+  if (updated) await dmUser(task.creatorId, userTaskRejectedCreatorHtml(updated), menuKeyboardFor());
+  adminReasonPending.set(ctx.from.id, { kind: "task", id });
+  await ctx
+    .reply(
+      quote(
+        `${t("Rejection saved and money returned.")}\n${t("Send the reason now and I will send it to the creator. Send /skip for no reason.")}`,
+      ),
+      { parse_mode: "HTML" },
+    )
+    .catch(() => undefined);
+});
+
+bot.callbackQuery(/^adm:end:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const id = Number(ctx.match[1] ?? 0);
+  const { task, refund } = await endTaskWithRefund(id);
+  if (!task) {
+    await ctx.answerCallbackQuery({ text: t("Task not found."), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery({
+    text: refund > 0 ? `⏹ ${t("Task ended. Returned")} ${formatReward(refund, "NGN")}` : `⏹ ${t("Task ended")}`,
+  });
+  if (task.creatorId > 0) {
+    const updated = (await getTask(id)) ?? task;
+    await dmUser(task.creatorId, userTaskEndedCreatorHtml(updated, refund), menuKeyboardFor());
+  }
+  await showAdminTasks(ctx);
+});
+
+// Admin: store items -------------------------------------------------------
+
+bot.callbackQuery("adm:items", async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  await ctx.answerCallbackQuery();
+  const items = await listPendingItems();
+  await showCard(ctx, adminPendingItemsHtml(items), adminPendingItemsKeyboard(items));
+});
+
+bot.callbackQuery(/^adm:itemview:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const item = await getItem(Number(ctx.match[1] ?? 0));
+  if (!item) {
+    await ctx.answerCallbackQuery({ text: t("Item not found."), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery();
+  await replyPhotoOrText(
+    ctx,
+    item.imageFileId,
+    itemReviewHtml(item),
+    item.status === "pending" ? itemReviewKeyboard(item.id) : undefined,
+  );
+});
+
+bot.callbackQuery(/^item:ok:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const id = Number(ctx.match[1] ?? 0);
+  const item = await getItem(id);
+  if (!item || item.status !== "pending") {
+    await ctx.answerCallbackQuery({ text: t("This item was already reviewed."), show_alert: true });
+    return;
+  }
+  const updated = await approveItem(id);
+  await ctx.answerCallbackQuery({ text: `✅ ${t("Item approved")}` });
+  await editReviewCard(
+    ctx,
+    quote(`✅ <b>${t("Item approved")}</b>\n\n#${id} ${escapeHtml(item.title)}\n${t("It is now on sale in the store.")}`),
+  );
+  if (updated) await dmUser(item.sellerId, itemApprovedSellerHtml(updated), menuKeyboardFor());
+});
+
+bot.callbackQuery(/^item:no:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const id = Number(ctx.match[1] ?? 0);
+  const item = await getItem(id);
+  if (!item || item.status !== "pending") {
+    await ctx.answerCallbackQuery({ text: t("This item was already reviewed."), show_alert: true });
+    return;
+  }
+  const updated = await rejectItem(id);
+  await ctx.answerCallbackQuery({ text: `❌ ${t("Rejected")}` });
+  await editReviewCard(
+    ctx,
+    quote(`❌ <b>${t("Item rejected")}</b>\n\n#${id} ${escapeHtml(item.title)}`),
+  );
+  if (updated) await dmUser(item.sellerId, itemRejectedSellerHtml(updated), menuKeyboardFor());
+  adminReasonPending.set(ctx.from.id, { kind: "item", id });
+  await ctx
+    .reply(
+      quote(
+        `${t("Rejection saved.")}\n${t("Send the reason now and I will send it to the seller. Send /skip for no reason.")}`,
+      ),
+      { parse_mode: "HTML" },
+    )
+    .catch(() => undefined);
+});
+
+// Admin: withdrawal requests -----------------------------------------------
+
+bot.callbackQuery("adm:withdrawals", async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  await ctx.answerCallbackQuery();
+  const rows = await listPendingWithdrawals();
+  await showCard(ctx, adminPendingWithdrawalsHtml(rows), adminPendingWithdrawalsKeyboard(rows));
+});
+
+bot.callbackQuery(/^adm:wdview:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const w = await getWithdrawal(Number(ctx.match[1] ?? 0));
+  if (!w) {
+    await ctx.answerCallbackQuery({ text: t("Request not found."), show_alert: true });
+    return;
+  }
+  await ctx.answerCallbackQuery();
+  const payout = await getPayout(w.userId);
+  await ctx.reply(withdrawalReviewHtml(w, payout), {
+    parse_mode: "HTML",
+    ...(w.status === "pending" ? { reply_markup: withdrawalReviewKeyboard(w.id) } : {}),
+  });
+});
+
+bot.callbackQuery(/^wd:ok:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const id = Number(ctx.match[1] ?? 0);
+  const w = await getWithdrawal(id);
+  if (!w || w.status !== "pending") {
+    await ctx.answerCallbackQuery({ text: t("This request was already reviewed."), show_alert: true });
+    return;
+  }
+  const updated = await approveWithdrawal(id);
+  await ctx.answerCallbackQuery({ text: `✅ ${t("Marked paid")}` });
+  await editReviewCard(
+    ctx,
+    quote(`✅ <b>${t("Withdrawal paid")}</b>\n\n#${id} ${escapeHtml(formatReward(w.amount, w.currency))}\n${t("The user was told.")}`),
+  );
+  if (updated) {
+    const payout = await getPayout(w.userId);
+    await dmUser(w.userId, withdrawalPaidUserHtml(updated, payout), menuKeyboardFor());
+  }
+});
+
+bot.callbackQuery(/^wd:no:(\d+)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const id = Number(ctx.match[1] ?? 0);
+  const w = await getWithdrawal(id);
+  if (!w || w.status !== "pending") {
+    await ctx.answerCallbackQuery({ text: t("This request was already reviewed."), show_alert: true });
+    return;
+  }
+  const updated = await rejectWithdrawal(id);
+  await ctx.answerCallbackQuery({ text: `❌ ${t("Rejected")}` });
+  await editReviewCard(
+    ctx,
+    quote(`❌ <b>${t("Withdrawal rejected")}</b>\n\n#${id} ${escapeHtml(formatReward(w.amount, w.currency))}\n${t("The money was returned to the user.")}`),
+  );
+  if (updated) await dmUser(w.userId, withdrawalRejectedUserHtml(updated), menuKeyboardFor());
+  adminReasonPending.set(ctx.from.id, { kind: "wd", id });
+  await ctx
+    .reply(
+      quote(
+        `${t("Rejection saved and money returned.")}\n${t("Send the reason now and I will send it to the user. Send /skip for no reason.")}`,
+      ),
+      { parse_mode: "HTML" },
+    )
+    .catch(() => undefined);
+});
+
+// Admin: payout settings ---------------------------------------------------
+
+bot.callbackQuery("adm:settings", async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  clearNewInput(ctx.from.id);
+  await ctx.answerCallbackQuery();
+  const settings = await getPayoutSettings();
+  await showCard(ctx, adminSettingsHtml(settings.min, settings.max), adminSettingsKeyboard());
+});
+
+bot.callbackQuery(/^adm:set:(min|max)$/, async (ctx) => {
+  if (!(await requireAdminCallback(ctx))) return;
+  const kind = ctx.match[1] === "min" ? "min" : "max";
+  clearNewInput(ctx.from.id);
+  settingDraft.set(ctx.from.id, kind);
+  await ctx.answerCallbackQuery();
+  const settings = await getPayoutSettings();
+  await showCard(
+    ctx,
+    adminSettingPromptHtml(kind, kind === "min" ? settings.min : settings.max),
+    taskCancelKeyboard(),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1410,8 +1803,8 @@ bot.on("message:photo", async (ctx) => {
     const largest = ctx.message.photo[ctx.message.photo.length - 1];
     if (!largest) return;
     adminDraft.imageFileId = largest.file_id;
-    adminDraft.step = "link";
-    await sendCard(ctx, adminLinkPromptHtml(), adminSkipKeyboard());
+    adminDraft.step = "instructions";
+    await sendCard(ctx, adminInstructionsPromptHtml(), adminDraftKeyboard());
     return;
   }
 
@@ -1448,7 +1841,8 @@ bot.on("message:text", async (ctx) => {
       payoutDraft.has(from.id) ||
       taskSubmitWaiting.has(from.id) ||
       taskResume.has(from.id) ||
-      rejectNotePending.has(from.id);
+      adminReasonPending.has(from.id) ||
+      settingDraft.has(from.id);
     if (busy) {
       clearNewInput(from.id);
       await sendCard(ctx, quote(`✖ ${t("Cancelled.")}`), taskBackKeyboard());
@@ -1471,33 +1865,77 @@ bot.on("message:text", async (ctx) => {
     return;
   }
 
-  // Admin types the reason for a rejected submission.
-  if (from && isAdmin(ctx) && !adminDraft && rejectNotePending.has(from.id)) {
+  // Admin types the reason for a rejected submission, task, store item or withdrawal.
+  if (from && isAdmin(ctx) && !adminDraft && adminReasonPending.has(from.id)) {
+    const pending = adminReasonPending.get(from.id)!;
     if (text === "/skip" || !text.startsWith("/")) {
-      const subId = rejectNotePending.get(from.id)!;
-      rejectNotePending.delete(from.id);
-      const sub = await getSubmission(subId);
-      if (text === "/skip" || !sub) {
+      adminReasonPending.delete(from.id);
+      if (text === "/skip") {
         await ctx.reply(quote(t("No reason was sent to the user.")), { parse_mode: "HTML" });
         return;
       }
       const reason = text.replace(/\s+/g, " ").trim().slice(0, 300);
-      await setReviewNote(subId, reason);
-      try {
-        await bot.api.sendMessage(sub.userId, taskRejectedReasonHtml(sub.taskTitle, reason), {
-          parse_mode: "HTML",
-          reply_markup: taskBackKeyboard(),
-        });
-      } catch (error) {
-        console.warn(
-          "Could not send the rejection reason:",
-          error instanceof Error ? error.message : error,
+      if (pending.kind === "sub") {
+        const sub = await getSubmission(pending.id);
+        if (!sub) {
+          await ctx.reply(quote(t("Submission not found.")), { parse_mode: "HTML" });
+          return;
+        }
+        await setReviewNote(pending.id, reason);
+        await dmUser(sub.userId, taskRejectedReasonHtml(sub.taskTitle, reason), taskBackKeyboard());
+      } else if (pending.kind === "task") {
+        const task = await getTask(pending.id);
+        if (!task) {
+          await ctx.reply(quote(t("Task not found.")), { parse_mode: "HTML" });
+          return;
+        }
+        await setTaskReviewNote(pending.id, reason);
+        await dmUser(task.creatorId, taskRejectedReasonHtml(task.title, reason), menuKeyboardFor());
+      } else if (pending.kind === "item") {
+        const item = await getItem(pending.id);
+        if (!item) {
+          await ctx.reply(quote(t("Item not found.")), { parse_mode: "HTML" });
+          return;
+        }
+        await setItemNote(pending.id, reason);
+        await dmUser(
+          item.sellerId,
+          [`❌ <b>${t("Item rejected")}</b>`, "", `<b>${escapeHtml(item.title)}</b>`, `<b>${t("Reason")}</b>: ${escapeHtml(reason)}`].join("\n"),
+          menuKeyboardFor(),
         );
+      } else {
+        const w = await getWithdrawal(pending.id);
+        if (!w) {
+          await ctx.reply(quote(t("Request not found.")), { parse_mode: "HTML" });
+          return;
+        }
+        await setWithdrawalNote(pending.id, reason);
+        const updated = (await getWithdrawal(pending.id)) ?? w;
+        await dmUser(w.userId, withdrawalRejectedUserHtml(updated), menuKeyboardFor());
       }
       await ctx.reply(quote(t("The reason was sent to the user.")), { parse_mode: "HTML" });
       return;
     }
-    rejectNotePending.delete(from.id);
+    adminReasonPending.delete(from.id);
+  }
+
+  // Admin types a payout minimum or maximum.
+  if (from && isAdmin(ctx) && !adminDraft && settingDraft.has(from.id)) {
+    if (text.startsWith("/")) {
+      settingDraft.delete(from.id);
+    } else {
+      const kind = settingDraft.get(from.id)!;
+      const value = Number(text.replace(/[₦,\s]/g, ""));
+      const error = await setPayoutLimit(kind, value);
+      if (error) {
+        await sendCard(ctx, quote(`✖ ${t(error)}`), taskCancelKeyboard());
+        return;
+      }
+      settingDraft.delete(from.id);
+      const settings = await getPayoutSettings();
+      await showCard(ctx, adminSettingsHtml(settings.min, settings.max), adminSettingsKeyboard());
+      return;
+    }
   }
 
   // Payout details typing.
@@ -1547,8 +1985,8 @@ bot.on("message:document", async (ctx) => {
   const adminDraft = isAdmin(ctx) ? taskAdminDraft.get(from.id) : undefined;
   if (adminDraft && adminDraft.step === "image" && (doc.mime_type ?? "").startsWith("image/")) {
     adminDraft.imageFileId = doc.file_id;
-    adminDraft.step = "link";
-    await sendCard(ctx, adminLinkPromptHtml(), adminSkipKeyboard());
+    adminDraft.step = "instructions";
+    await sendCard(ctx, adminInstructionsPromptHtml(), adminDraftKeyboard());
     return;
   }
 
@@ -1666,6 +2104,78 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload));
 }
 
+function readRawBody(req: IncomingMessage, limit = 1024 * 1024): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on("data", (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > limit) {
+        reject(new Error("Request too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/** Paystack sends charge.success here. The signature is checked before we credit. */
+async function handlePaystackWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const key = paystackSecretKey();
+  const raw = await readRawBody(req);
+  if (!key) {
+    res.writeHead(200, { "content-type": "text/plain" }).end("ignored");
+    return;
+  }
+  const signature = String(req.headers["x-paystack-signature"] ?? "");
+  const expected = createHmac("sha512", key).update(raw).digest("hex");
+  const left = Buffer.from(expected);
+  const right = Buffer.from(signature);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) {
+    res.writeHead(401, { "content-type": "text/plain" }).end("bad signature");
+    return;
+  }
+  try {
+    const event = JSON.parse(raw.toString("utf8")) as {
+      event?: string;
+      data?: { reference?: string };
+    };
+    if (event.event === "charge.success" && typeof event.data?.reference === "string") {
+      await verifyTopup(event.data.reference);
+    }
+  } catch (error) {
+    console.warn("Paystack webhook error:", error instanceof Error ? error.message : error);
+  }
+  res.writeHead(200, { "content-type": "text/plain" }).end("ok");
+}
+
+/** Brand icons for the Mini App (MiniPay, Tether, Paystack, ...). */
+function sendIcon(res: ServerResponse, name: string): void {
+  if (!/^[a-z0-9-]+\.(svg|png)$/.test(name)) {
+    res.writeHead(404).end("not found");
+    return;
+  }
+  const candidates = [`site/icons/${name}`, fileURLToPath(new URL(`../site/icons/${name}`, import.meta.url))];
+  for (const candidate of candidates) {
+    try {
+      if (!existsSync(candidate)) continue;
+      const body = readFileSync(candidate);
+      res.writeHead(200, {
+        "content-type": name.endsWith(".svg") ? "image/svg+xml" : "image/png",
+        "cache-control": "public, max-age=86400",
+      });
+      res.end(body);
+      return;
+    } catch {
+      // try the next path
+    }
+  }
+  res.writeHead(404).end("not found");
+}
+
 async function handleAppRequest(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
   const action = path.slice("/api/app/".length);
   try {
@@ -1675,8 +2185,18 @@ async function handleAppRequest(req: IncomingMessage, res: ServerResponse, path:
         bot,
         botToken: config.botToken,
         adminIds,
+        isAdminUser: (userId: number) =>
+          (config.ownerChatId !== undefined && userId === config.ownerChatId) ||
+          config.allowedUserIds.has(userId),
+        channels: config.channels,
+        checkJoin: async (userId: number) => {
+          if (config.channels.length === 0) return { ok: true, missing: [] };
+          const status = await checkMembership(bot.api, config.channels, userId);
+          return { ok: status.ok, missing: status.missing };
+        },
         taskImage: taskImageDataUrl,
         botUsername: () => botUsername,
+        appUrl,
       },
       action,
       body,
@@ -1744,12 +2264,12 @@ async function onStart(me: { username?: string }): Promise<void> {
     .setMyName({ name: "Task & Gmail Bot" })
     .catch((error) => console.warn("Could not set the bot name:", error instanceof Error ? error.message : error));
   await bot.api.raw
-    .setMyShortDescription({ short_description: "Task & Gmail Bot: free Gmail generator and paid tasks." })
+    .setMyShortDescription({ short_description: "Task & Gmail Bot: free Gmail, paid tasks, digital store and wallet." })
     .catch((error) => console.warn("Could not set the short description:", error instanceof Error ? error.message : error));
   await bot.api.raw
     .setMyDescription({
       description:
-        "Task & Gmail Bot\n\nGet a free Gmail address, complete tasks, send your screenshot and get paid after the admin accepts your work.\n\nPayouts: Nigeria bank account, MiniPay or USDT (TRC20).",
+        "Task & Gmail Bot\n\nGet a free Gmail address, complete tasks, post your own tasks, sell digital items in the store and get paid after the admin accepts your work. Top up with Paystack.\n\nPayouts: Friday and Monday only. Nigeria bank account, MiniPay or USDT (TRC20).",
     })
     .catch((error) => console.warn("Could not set the description:", error instanceof Error ? error.message : error));
   if (appUrl) {
@@ -1806,6 +2326,17 @@ function startServer(handleUpdate?: (req: IncomingMessage, res: ServerResponse) 
     if (req.method === "GET" && (path === "/" || path === "/health")) {
       res.writeHead(200, { "content-type": "text/plain" });
       res.end("ok");
+      return;
+    }
+    if (req.method === "POST" && path === "/paystack/webhook") {
+      handlePaystackWebhook(req, res).catch((error: unknown) => {
+        console.error("Paystack webhook error:", error);
+        if (!res.headersSent) res.writeHead(500).end("error");
+      });
+      return;
+    }
+    if (req.method === "GET" && path.startsWith("/icons/")) {
+      sendIcon(res, path.slice("/icons/".length));
       return;
     }
     if (req.method === "GET" && (path === "/app" || path === "/app/")) {

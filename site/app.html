@@ -3,378 +3,426 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#05070f">
+<meta name="theme-color" content="#050505">
 <meta name="color-scheme" content="dark">
 <title>Task &amp; Gmail Bot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&family=Bricolage+Grotesque:opsz,wght@12..96,500..800&display=swap">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://sad.adsgram.ai/js/sad.min.js" defer></script>
 <style>
   :root {
-    --bg: #05070f;
-    --panel: rgba(17, 25, 50, .86);
-    --panel-hi: rgba(36, 52, 98, .72);
-    --line: rgba(124, 166, 255, .2);
-    --line2: rgba(124, 166, 255, .4);
-    --text: #e9efff;
-    --muted: #8e9cc0;
-    --gold: #ffd166;
-    --gold2: #f0a93a;
-    --cyan: #5ad8ff;
-    --green: #39e3a4;
-    --red: #ff5f7e;
-    --violet: #8a7dff;
-    --radius: 22px;
+    --bg: #050505;
+    --bg-2: #0b0b0b;
+    --panel: rgba(22, 22, 22, .62);
+    --panel-solid: #111111;
+    --panel-2: rgba(255, 255, 255, .025);
+    --hover: rgba(255, 255, 255, .045);
+    --line: #232323;
+    --line-2: #303030;
+    --text: #f5f5f4;
+    --text-2: #a8a29e;
+    --text-3: #6f6a66;
+    --accent: #f26419;
+    --accent-2: #ff8a3d;
+    --accent-3: #c2410c;
+    --accent-soft: rgba(242, 100, 25, .12);
+    --accent-line: rgba(242, 100, 25, .38);
+    --on-accent: #fff;
+    --ok: #22c55e;
+    --warn: #f59e0b;
+    --bad: #ef4444;
+    --info: #60a5fa;
+    --r: 14px;
+    --r-sm: 10px;
+    --r-xs: 7px;
+    --shadow: 0 1px 0 rgba(255, 255, 255, .03) inset, 0 18px 40px -22px rgba(0, 0, 0, .7);
+    --shadow-pop: 0 24px 60px -18px rgba(0, 0, 0, .75), 0 0 0 1px rgba(255, 255, 255, .04);
+    --font: 'Mona Sans', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+    --display: 'Bricolage Grotesque', 'Mona Sans', var(--font);
+    --ease: cubic-bezier(.2, .8, .2, 1);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; }
   body {
-    font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--font);
     background: var(--bg);
     color: var(--text);
     min-height: 100dvh;
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
   }
   button { font: inherit; color: inherit; }
-  code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  code, .mono { font-family: var(--mono); }
+  img { -webkit-user-drag: none; }
 
-  /* ---------- 3D game backdrop ---------- */
+  /* ---------- Warm Solare glow backdrop ---------- */
   .bg { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
   .bg::before {
     content: ""; position: absolute; inset: 0;
     background:
-      radial-gradient(900px 620px at 50% -12%, rgba(96, 126, 255, .32), transparent 62%),
-      radial-gradient(620px 520px at 104% 18%, rgba(255, 196, 92, .14), transparent 62%),
-      radial-gradient(700px 620px at -12% 78%, rgba(60, 210, 255, .14), transparent 62%),
-      linear-gradient(180deg, #05070f, #070c1c 55%, #04060d);
+      radial-gradient(720px 460px at 86% -8%, rgba(242, 100, 25, .26), transparent 64%),
+      radial-gradient(640px 480px at -10% 24%, rgba(242, 100, 25, .13), transparent 62%),
+      radial-gradient(820px 520px at 50% 112%, rgba(249, 85, 46, .2), transparent 66%),
+      linear-gradient(180deg, #050505 0%, #070606 55%, #050505 100%);
   }
-  .bg .grid {
-    position: absolute; left: -30%; right: -30%; bottom: -12%; height: 58%;
-    background-image:
-      repeating-linear-gradient(0deg, rgba(122, 162, 255, .16) 0 1px, transparent 1px 58px),
-      repeating-linear-gradient(90deg, rgba(122, 162, 255, .16) 0 1px, transparent 1px 58px);
-    transform: perspective(540px) rotateX(64deg);
-    transform-origin: bottom center;
-    -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, .9), transparent 82%);
-    mask-image: linear-gradient(to top, rgba(0, 0, 0, .9), transparent 82%);
+  .bg .stars {
+    position: absolute; inset: 0; opacity: .5;
+    background-image: radial-gradient(rgba(255, 255, 255, .07) 1px, transparent 1px);
+    background-size: 26px 26px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 72%);
+    mask-image: radial-gradient(ellipse at 50% 0%, #000 0%, transparent 72%);
   }
-  .orb { position: absolute; border-radius: 50%; filter: blur(64px); opacity: .55; animation: drift 16s ease-in-out infinite alternate; }
-  .orb.a { width: 260px; height: 260px; left: -70px; top: 8%; background: #3e6bff; }
-  .orb.b { width: 220px; height: 220px; right: -60px; top: 30%; background: #ffb347; opacity: .32; animation-delay: -5s; }
-  .orb.c { width: 240px; height: 240px; left: 20%; bottom: -80px; background: #2fd6ff; opacity: .3; animation-delay: -9s; }
-  @keyframes drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(18px, -22px, 0) scale(1.12); } }
 
   /* ---------- App frame ---------- */
   .app {
     position: relative; z-index: 2;
     max-width: 560px; margin: 0 auto;
-    padding: 14px 14px calc(104px + env(safe-area-inset-bottom));
+    padding: 14px 14px calc(108px + env(safe-area-inset-bottom));
     min-height: 100dvh;
   }
-  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
   .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .brand-badge {
-    width: 42px; height: 42px; border-radius: 14px; flex: 0 0 auto;
+    width: 38px; height: 38px; border-radius: 12px; flex: 0 0 auto;
     display: grid; place-items: center;
-    font-weight: 900; font-size: 14px; letter-spacing: .5px; color: #241703;
-    background: linear-gradient(160deg, #ffe391, #ffc94d 48%, #e89a26);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), inset 0 -2px 0 rgba(120, 70, 0, .35), 0 10px 20px -8px rgba(255, 190, 70, .6), 0 3px 0 rgba(140, 85, 10, .65);
-    transform: perspective(300px) rotateY(-10deg);
+    font-weight: 800; font-size: 12.5px; letter-spacing: .2px; color: #fff;
+    background: linear-gradient(160deg, var(--accent-2), var(--accent) 52%, var(--accent-3));
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .35) inset, 0 10px 24px -10px rgba(242, 100, 25, .75);
   }
-  .brand-name { font-weight: 800; font-size: 15.5px; letter-spacing: .2px; line-height: 1.15; white-space: nowrap; }
-  .brand-sub { font-size: 10.5px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--gold); opacity: .85; }
+  .brand-name { font-family: var(--display); font-weight: 700; font-size: 15.5px; letter-spacing: -.1px; line-height: 1.15; white-space: nowrap; }
+  .brand-sub { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); font-weight: 600; }
   .user-chip {
-    display: flex; align-items: center; gap: 8px; padding: 5px 11px 5px 6px;
-    border-radius: 999px; border: 1px solid var(--line); background: rgba(14, 21, 44, .8);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 8px 18px -10px rgba(0, 0, 0, .8);
+    display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 5px;
+    border-radius: 999px; border: 1px solid var(--line); background: rgba(15, 15, 15, .7);
     min-width: 0;
   }
   .avatar {
-    width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto;
-    font-weight: 800; font-size: 13px; color: #061225;
-    background: linear-gradient(160deg, #8ff0ff, #4bb8ff 55%, #4b6bff);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65), 0 4px 10px -3px rgba(75, 160, 255, .8);
+    width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto;
+    font-weight: 700; font-size: 12px; color: #fff;
+    background: linear-gradient(160deg, var(--accent-2), var(--accent) 55%, var(--accent-3));
   }
-  .avatar.avatar-lg { width: 54px; height: 54px; font-size: 21px; }
+  .avatar.avatar-lg { width: 46px; height: 46px; font-size: 17px; }
   .user-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
-  .user-meta span:first-child { font-size: 12.5px; font-weight: 700; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .user-meta span:last-child { font-size: 10.5px; color: var(--muted); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .user-meta span:first-child { font-size: 12px; font-weight: 600; max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .user-meta span:last-child { font-size: 10.5px; color: var(--text-3); max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .preview-banner {
-    display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 9px 13px;
-    border-radius: 14px; font-size: 12px; font-weight: 600;
-    color: #2a1c02; background: linear-gradient(180deg, #ffe08a, #ffc94d);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), 0 10px 22px -12px rgba(255, 190, 70, .7);
+    display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 9px 12px;
+    border-radius: var(--r-sm); font-size: 12px; font-weight: 600;
+    color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line);
   }
-  .preview-banner svg { width: 16px; height: 16px; }
+  .preview-banner svg { width: 15px; height: 15px; flex: 0 0 auto; }
 
-  .view { perspective: 1100px; }
-  .view > * { animation: rise .5s cubic-bezier(.2, .9, .3, 1) both; }
-  .view > *:nth-child(2) { animation-delay: .05s; }
-  .view > *:nth-child(3) { animation-delay: .1s; }
-  .view > *:nth-child(4) { animation-delay: .15s; }
-  .view > *:nth-child(5) { animation-delay: .2s; }
-  @keyframes rise { from { opacity: 0; transform: translateY(14px) rotateX(5deg); } to { opacity: 1; transform: none; } }
+  .view { animation: rise .32s var(--ease) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-  /* ---------- Panels ---------- */
+  /* ---------- Panels & type ---------- */
   .panel {
     position: relative;
-    background: linear-gradient(155deg, rgba(40, 56, 106, .74), rgba(12, 18, 38, .93) 52%, rgba(8, 12, 26, .97));
+    background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .55), 0 22px 40px -20px rgba(0, 0, 0, .9), 0 0 0 1px rgba(0, 0, 0, .35);
-  }
-  .panel::before {
-    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-    background: linear-gradient(118deg, rgba(255, 255, 255, .1), transparent 26%, transparent 72%, rgba(255, 255, 255, .05));
+    border-radius: var(--r);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    padding: 14px;
+    margin-bottom: 12px;
   }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 2px 2px 14px; }
-  .page-head h1 { margin: 0; font-size: 25px; letter-spacing: -.4px; font-weight: 800;
-    background: linear-gradient(180deg, #ffffff, #a9c2ff); -webkit-background-clip: text; background-clip: text; color: transparent;
-    filter: drop-shadow(0 4px 14px rgba(90, 120, 255, .35));
-  }
-  .page-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
-  .panel-title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 15px; font-weight: 800; letter-spacing: .2px; }
-  .panel-title svg { width: 19px; height: 19px; color: var(--gold); }
-  .eyebrow { font-size: 10.5px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
-  .muted { color: var(--muted); font-size: 12.5px; line-height: 1.5; margin: 0; }
-  .ico { width: 20px; height: 20px; flex: 0 0 auto; }
+  .page-head h1 { margin: 0; font-family: var(--display); font-size: 26px; letter-spacing: -.5px; font-weight: 700; line-height: 1.1; }
+  .page-head p { margin: 5px 0 0; font-size: 12.5px; color: var(--text-2); }
+  .panel-title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-size: 13.5px; font-weight: 700; letter-spacing: -.1px; }
+  .panel-title svg { width: 17px; height: 17px; color: var(--accent-2); }
+  .eyebrow { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); font-weight: 600; }
+  .muted { color: var(--text-2); font-size: 12.5px; line-height: 1.5; margin: 0; }
+  .ico { width: 19px; height: 19px; flex: 0 0 auto; }
+  .imico { width: 19px; height: 19px; flex: 0 0 auto; object-fit: contain; border-radius: 5px; display: block; }
+  .imico.round { border-radius: 50%; background: #fff; padding: 1px; }
 
   /* ---------- Home ---------- */
-  .hero { padding: 18px; overflow: hidden; margin-bottom: 14px; transform-style: preserve-3d; }
-  .hero-glow { position: absolute; width: 220px; height: 220px; right: -70px; top: -90px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 209, 102, .38), transparent 68%); pointer-events: none; }
-  .hero-glow.two { left: -90px; top: auto; bottom: -120px; right: auto; background: radial-gradient(circle, rgba(90, 210, 255, .32), transparent 68%); }
-  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-  .hero-badge { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: var(--green); background: rgba(57, 227, 164, .1); border: 1px solid rgba(57, 227, 164, .3); }
-  .hero-badge svg { width: 13px; height: 13px; }
-  .balance-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
-  .balance { padding: 12px 13px; border-radius: 17px; background: linear-gradient(160deg, rgba(8, 13, 28, .82), rgba(20, 30, 60, .6)); border: 1px solid var(--line); box-shadow: inset 0 2px 8px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .08); }
-  .balance .cur { display: block; font-size: 10px; letter-spacing: 1.6px; color: var(--gold); font-weight: 800; margin-bottom: 3px; }
-  .balance .amt { font-size: 24px; font-weight: 900; letter-spacing: -.6px; font-variant-numeric: tabular-nums; color: #fff7e0; text-shadow: 0 3px 16px rgba(255, 190, 70, .35); }
-  .hero-pending { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
-  .hero-pending svg { width: 15px; height: 15px; color: var(--cyan); }
-  .hero-actions { display: grid; grid-template-columns: 1.15fr .85fr; gap: 10px; }
+  .hero { padding: 16px; overflow: hidden; }
+  .hero-glow { position: absolute; width: 220px; height: 220px; right: -84px; top: -96px; border-radius: 50%; background: radial-gradient(circle, rgba(242, 100, 25, .42), transparent 68%); pointer-events: none; }
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+  .badge svg { width: 12px; height: 12px; }
+  .badge-ok { color: var(--ok); background: rgba(34, 197, 94, .1); border-color: rgba(34, 197, 94, .28); }
+  .badge-warn { color: var(--warn); background: rgba(245, 158, 11, .1); border-color: rgba(245, 158, 11, .28); }
+  .badge-accent { color: var(--accent-2); background: var(--accent-soft); border-color: var(--accent-line); }
+  .hero-amount { font-family: var(--mono); font-size: 34px; font-weight: 500; letter-spacing: -1.5px; line-height: 1.1; color: #fff; }
+  .hero-sub { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 14px; font-size: 12px; color: var(--text-2); }
+  .hero-sub b { color: var(--text); font-weight: 600; }
+  .hero-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
-  .stat { padding: 13px 10px 12px; text-align: center; }
-  .stat-icon { width: 34px; height: 34px; margin: 0 auto 7px; border-radius: 12px; display: grid; place-items: center; color: var(--cyan); background: linear-gradient(160deg, rgba(90, 216, 255, .18), rgba(40, 70, 150, .25)); border: 1px solid rgba(90, 216, 255, .25); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .15); }
-  .stat-icon svg { width: 17px; height: 17px; }
-  .stat-num { font-size: 21px; font-weight: 900; font-variant-numeric: tabular-nums; }
-  .stat-label { font-size: 10.5px; color: var(--muted); letter-spacing: .4px; margin-top: 1px; }
+  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .stat { padding: 12px 10px; text-align: left; margin-bottom: 0; }
+  .stat-icon { width: 30px; height: 30px; margin-bottom: 8px; border-radius: 9px; display: grid; place-items: center; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .stat-icon svg { width: 15px; height: 15px; }
+  .stat-num { font-family: var(--mono); font-size: 20px; font-weight: 500; line-height: 1.1; }
+  .stat-label { font-size: 10.5px; color: var(--text-3); letter-spacing: .02em; margin-top: 3px; }
 
-  .how { padding: 16px 16px 14px; margin-bottom: 14px; }
-  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 11px; }
-  .steps li { display: flex; gap: 11px; align-items: flex-start; }
-  .step-num { width: 27px; height: 27px; flex: 0 0 auto; border-radius: 10px; display: grid; place-items: center; font-size: 12.5px; font-weight: 900; color: #241703;
-    background: linear-gradient(160deg, #ffe391, #ffc94d 55%, #e89a26);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 4px 0 rgba(140, 85, 10, .6);
-  }
-  .steps b { display: block; font-size: 13px; margin-bottom: 1px; }
-  .steps span:last-child { font-size: 12px; color: var(--muted); line-height: 1.45; display: block; }
+  .ads-banner { display: block; width: 100%; border-radius: var(--r-sm); margin-bottom: 10px; border: 1px solid var(--line); }
+  .ad-row { display: flex; align-items: center; gap: 11px; }
+  .ad-ico { width: 38px; height: 38px; border-radius: 11px; flex: 0 0 auto; display: grid; place-items: center; color: var(--accent-2); background: linear-gradient(160deg, rgba(242, 100, 25, .2), rgba(242, 100, 25, .06)); border: 1px solid var(--accent-line); }
+  .ad-ico svg { width: 18px; height: 18px; }
+  .ad-main { flex: 1; min-width: 0; }
+  .ad-main b { display: block; font-size: 13px; }
+  .ad-main small { font-size: 11.5px; color: var(--text-2); }
 
-  .quick-grid { display: grid; gap: 10px; }
-  .quick { display: flex; align-items: center; gap: 12px; width: 100%; padding: 13px 14px; text-align: left; cursor: pointer; transition: transform .18s, border-color .2s; }
-  .quick:active { transform: translateY(2px) scale(.99); }
-  .q-icon { width: 38px; height: 38px; border-radius: 13px; display: grid; place-items: center; flex: 0 0 auto; color: var(--gold); background: linear-gradient(160deg, rgba(255, 209, 102, .2), rgba(120, 80, 20, .25)); border: 1px solid rgba(255, 209, 102, .28); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16); }
-  .q-icon svg { width: 19px; height: 19px; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .steps li { display: flex; gap: 10px; align-items: flex-start; }
+  .step-num { width: 24px; height: 24px; flex: 0 0 auto; border-radius: 7px; display: grid; place-items: center; font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .steps b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 1px; }
+  .steps span:last-child { font-size: 12px; color: var(--text-2); line-height: 1.45; display: block; }
+
+  .quick-grid { display: grid; gap: 8px; }
+  .quick { display: flex; align-items: center; gap: 11px; width: 100%; padding: 12px 13px; text-align: left; cursor: pointer; transition: border-color .18s, background .18s, transform .15s; margin-bottom: 0; }
+  .quick:hover { border-color: var(--line-2); background: rgba(30, 30, 30, .7); }
+  .quick:active { transform: scale(.992); }
+  .q-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: 0 0 auto; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .q-icon svg { width: 17px; height: 17px; }
   .quick > span:nth-child(2) { flex: 1; min-width: 0; }
-  .quick b { display: block; font-size: 13.5px; }
-  .quick small { font-size: 11.5px; color: var(--muted); }
-  .quick > svg { color: var(--muted); width: 18px; height: 18px; }
+  .quick b { display: block; font-size: 13px; font-weight: 600; }
+  .quick small { font-size: 11.5px; color: var(--text-2); }
+  .quick > svg { color: var(--text-3); width: 17px; height: 17px; }
 
-  /* ---------- Tasks ---------- */
-  .task-list { display: grid; gap: 10px; margin-bottom: 12px; }
-  .task-card { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; text-align: left; cursor: pointer; border-radius: 20px; transition: transform .18s cubic-bezier(.2, .9, .3, 1), border-color .2s, box-shadow .2s; }
-  .task-card:hover { border-color: var(--line2); }
-  .task-card:active { transform: translateY(2px) scale(.992); }
-  .task-thumb { width: 54px; height: 54px; border-radius: 14px; object-fit: cover; flex: 0 0 auto; border: 1px solid var(--line2); box-shadow: 0 8px 16px -8px rgba(0, 0, 0, .9); }
-  .task-main { flex: 1; min-width: 0; }
-  .task-title { font-size: 14px; font-weight: 800; line-height: 1.3; margin-bottom: 7px; }
-  .task-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-  .reward-chip { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; color: #2a1c02; background: linear-gradient(180deg, #ffe08a, #ffc94d); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), 0 3px 10px -4px rgba(255, 190, 70, .7); }
-  .pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: .4px; border: 1px solid transparent; }
-  .pill-open { color: var(--cyan); background: rgba(90, 216, 255, .1); border-color: rgba(90, 216, 255, .3); }
-  .pill-pending { color: var(--gold); background: rgba(255, 209, 102, .1); border-color: rgba(255, 209, 102, .32); }
-  .pill-done { color: var(--green); background: rgba(57, 227, 164, .1); border-color: rgba(57, 227, 164, .32); }
-  .pill-rejected { color: var(--red); background: rgba(255, 95, 126, .1); border-color: rgba(255, 95, 126, .32); }
-  .task-arrow { color: var(--muted); display: grid; place-items: center; }
-  .fineprint { display: flex; align-items: center; gap: 7px; margin: 4px 4px 0; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
-  .fineprint svg { width: 15px; height: 15px; color: var(--gold); flex: 0 0 auto; }
-  .empty { padding: 26px 18px; text-align: center; margin-bottom: 12px; }
-  .empty .empty-medal { width: 52px; height: 52px; margin: 0 auto 10px; border-radius: 18px; display: grid; place-items: center; color: var(--gold); background: linear-gradient(160deg, rgba(255, 209, 102, .18), rgba(80, 60, 20, .3)); border: 1px solid rgba(255, 209, 102, .3); transform: perspective(400px) rotateY(-8deg); }
-  .empty b { display: block; font-size: 14.5px; margin-bottom: 4px; }
-  .empty p { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .tx-list { display: grid; gap: 0; }
+  .tx-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 2px; border-bottom: 1px solid rgba(255, 255, 255, .05); }
+  .tx-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .tx-row .tx-main { min-width: 0; }
+  .tx-row b { display: block; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tx-row small { font-size: 11px; color: var(--text-3); }
+  .tx-amt { font-family: var(--mono); font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+  .tx-amt.in { color: var(--ok); }
+  .tx-amt.out { color: var(--text-2); }
+
+  /* ---------- Segmented control ---------- */
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(10, 10, 10, .8); border: 1px solid var(--line); margin-bottom: 12px; }
+  .seg-btn { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 6px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer; transition: all .18s var(--ease); }
+  .seg-btn svg { width: 15px; height: 15px; }
+  .seg-btn .imico { width: 16px; height: 16px; }
+  .seg-btn.active { color: var(--text); background: var(--accent-soft); border-color: var(--accent-line); box-shadow: 0 1px 0 rgba(255, 255, 255, .05) inset; }
+  .seg-btn.active svg { color: var(--accent-2); }
+
+  /* ---------- Tasks & items ---------- */
+  .list { display: grid; gap: 8px; margin-bottom: 12px; }
+  .card-btn { display: flex; align-items: center; gap: 11px; width: 100%; padding: 11px; text-align: left; cursor: pointer; border-radius: var(--r); transition: border-color .18s, background .18s, transform .15s; margin-bottom: 0; }
+  .card-btn:hover { border-color: var(--line-2); background: rgba(30, 30, 30, .7); }
+  .card-btn:active { transform: scale(.992); }
+  .thumb { width: 50px; height: 50px; border-radius: 10px; object-fit: cover; flex: 0 0 auto; border: 1px solid var(--line-2); background: var(--panel-solid); }
+  .thumb-letter { width: 50px; height: 50px; border-radius: 10px; flex: 0 0 auto; display: grid; place-items: center; font-family: var(--display); font-weight: 700; font-size: 18px; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .thumb-letter.store { color: var(--info); background: rgba(96, 165, 250, .1); border-color: rgba(96, 165, 250, .3); }
+  .card-main { flex: 1; min-width: 0; }
+  .card-title { font-size: 13.5px; font-weight: 600; line-height: 1.3; margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .card-desc { font-size: 11.5px; color: var(--text-2); line-height: 1.4; margin-bottom: 6px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+  .card-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+  .card-arrow { color: var(--text-3); display: grid; place-items: center; }
+  .card-arrow svg { width: 16px; height: 16px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+  .pill-info { color: var(--info); background: rgba(96, 165, 250, .1); border-color: rgba(96, 165, 250, .28); }
+  .pill-warn { color: var(--warn); background: rgba(245, 158, 11, .1); border-color: rgba(245, 158, 11, .28); }
+  .pill-ok { color: var(--ok); background: rgba(34, 197, 94, .1); border-color: rgba(34, 197, 94, .28); }
+  .pill-bad { color: var(--bad); background: rgba(239, 68, 68, .1); border-color: rgba(239, 68, 68, .28); }
+  .pill-muted { color: var(--text-2); background: rgba(255, 255, 255, .04); border-color: var(--line-2); }
+  .bar { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .07); overflow: hidden; margin-top: 7px; }
+  .bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
+  .fineprint { display: flex; align-items: flex-start; gap: 7px; margin: 2px 4px 12px; font-size: 11.5px; color: var(--text-3); line-height: 1.45; }
+  .fineprint svg { width: 14px; height: 14px; color: var(--accent-2); flex: 0 0 auto; margin-top: 1px; }
+  .empty { padding: 26px 16px; text-align: center; }
+  .empty-ico { width: 46px; height: 46px; margin: 0 auto 10px; border-radius: 12px; display: grid; place-items: center; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .empty-ico svg { width: 21px; height: 21px; }
+  .empty b { display: block; font-size: 13.5px; margin-bottom: 4px; }
+  .empty p { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.45; }
+  .stack { display: grid; gap: 8px; }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .row-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 
   /* ---------- Refer ---------- */
-  .refer-panel { padding: 20px 16px 16px; text-align: center; margin-bottom: 14px; overflow: hidden; }
-  .refer-medal { width: 64px; height: 64px; margin: 0 auto 10px; border-radius: 22px; display: grid; place-items: center; color: #241703;
-    background: linear-gradient(160deg, #ffe391, #ffc94d 50%, #e89a26);
-    box-shadow: inset 0 2px 0 rgba(255, 255, 255, .8), inset 0 -3px 0 rgba(120, 70, 0, .35), 0 16px 28px -12px rgba(255, 190, 70, .65), 0 4px 0 rgba(140, 85, 10, .6);
-    transform: perspective(500px) rotateY(-12deg) rotateX(6deg);
-  }
-  .refer-medal svg { width: 30px; height: 30px; }
+  .refer-head { text-align: center; padding: 22px 14px 16px; overflow: hidden; }
+  .refer-medal { width: 54px; height: 54px; margin: 0 auto 12px; border-radius: 16px; display: grid; place-items: center; color: #fff; background: linear-gradient(160deg, var(--accent-2), var(--accent) 52%, var(--accent-3)); box-shadow: 0 14px 30px -12px rgba(242, 100, 25, .7), 0 1px 0 rgba(255, 255, 255, .3) inset; }
+  .refer-medal svg { width: 25px; height: 25px; }
   .refer-count { display: flex; align-items: baseline; justify-content: center; gap: 8px; margin-bottom: 8px; }
-  .refer-count .big { font-size: 40px; font-weight: 900; letter-spacing: -1.5px; color: #fff7e0; text-shadow: 0 4px 22px rgba(255, 190, 70, .4); font-variant-numeric: tabular-nums; }
-  .refer-count span:last-child { font-size: 12.5px; color: var(--muted); font-weight: 600; }
-  .refer-panel .muted { max-width: 340px; margin: 0 auto 14px; }
-  .ref-box { padding: 12px 14px; border-radius: 15px; background: rgba(5, 9, 20, .85); border: 1px dashed var(--line2); margin-bottom: 12px; box-shadow: inset 0 2px 10px rgba(0, 0, 0, .6); }
-  .ref-box code { font-size: 12px; color: var(--cyan); word-break: break-all; line-height: 1.45; }
-  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .refer-count .big { font-family: var(--mono); font-size: 38px; font-weight: 500; letter-spacing: -1.5px; color: #fff; }
+  .refer-count span:last-child { font-size: 12.5px; color: var(--text-2); font-weight: 500; }
+  .refer-head .muted { max-width: 340px; margin: 0 auto 14px; }
+  .ref-box { padding: 11px 12px; border-radius: 10px; background: rgba(8, 8, 8, .85); border: 1px dashed var(--line-2); margin-bottom: 10px; }
+  .ref-box code { font-size: 11.5px; color: var(--accent-2); word-break: break-all; line-height: 1.45; }
 
-  /* ---------- Wallet & Profile ---------- */
-  .wallet-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
-  .wallet-card { padding: 14px; display: flex; flex-direction: column; gap: 4px; }
-  .wallet-amt { font-size: 22px; font-weight: 900; letter-spacing: -.5px; color: #fff7e0; text-shadow: 0 3px 16px rgba(255, 190, 70, .3); font-variant-numeric: tabular-nums; }
-  .wallet-card small { font-size: 11px; color: var(--muted); }
-  .payout-panel, .profile-panel { padding: 16px; margin-bottom: 14px; }
-  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 5px; border-radius: 16px; background: rgba(5, 9, 20, .8); border: 1px solid var(--line); box-shadow: inset 0 2px 8px rgba(0, 0, 0, .6); margin: 12px 0 14px; }
-  .seg-btn { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 9px 4px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 700; cursor: pointer; transition: all .2s; }
-  .seg-btn svg { width: 15px; height: 15px; }
-  .seg-btn.active { color: #241703; background: linear-gradient(180deg, #ffe08a, #ffc94d 55%, #eda02c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 6px 14px -6px rgba(255, 190, 70, .55), 0 2px 0 rgba(140, 85, 10, .6); }
-  .field { display: block; margin-bottom: 11px; }
-  .field > span { display: block; margin-bottom: 5px; font-size: 10.5px; letter-spacing: 1.1px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
-  .field input, .note {
-    width: 100%; padding: 12px 13px; border-radius: 14px; border: 1px solid var(--line);
-    background: rgba(5, 9, 20, .82); color: var(--text); font: inherit; font-size: 14px; outline: none;
-    box-shadow: inset 0 2px 8px rgba(0, 0, 0, .55); transition: border-color .2s, box-shadow .2s;
+  /* ---------- Wallet ---------- */
+  .wallet-grid { display: grid; grid-template-columns: 1.15fr .85fr; gap: 8px; margin-bottom: 12px; }
+  .wallet-card { padding: 14px; margin-bottom: 0; }
+  .wallet-amt { display: block; font-family: var(--mono); font-size: 23px; font-weight: 500; letter-spacing: -.8px; color: #fff; margin-top: 4px; }
+  .wallet-card small { display: block; font-size: 11px; color: var(--text-2); margin-top: 4px; }
+  .day-card { display: flex; align-items: center; gap: 11px; padding: 12px 13px; }
+  .day-ico { width: 36px; height: 36px; border-radius: 10px; flex: 0 0 auto; display: grid; place-items: center; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .day-ico svg { width: 17px; height: 17px; }
+  .day-main { flex: 1; min-width: 0; }
+  .day-main b { display: block; font-size: 13px; }
+  .day-main small { font-size: 11.5px; color: var(--text-2); }
+  .field { display: block; margin-bottom: 10px; }
+  .field > span { display: block; margin-bottom: 5px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); font-weight: 600; }
+  .field input, .field textarea, .field select, .note {
+    width: 100%; padding: 11px 12px; border-radius: var(--r-sm); border: 1px solid var(--line-2);
+    background: rgba(8, 8, 8, .82); color: var(--text); font: inherit; font-size: 14px; outline: none;
+    transition: border-color .18s, box-shadow .18s;
   }
-  .field input:focus, .note:focus { border-color: rgba(90, 216, 255, .65); box-shadow: inset 0 2px 8px rgba(0, 0, 0, .55), 0 0 0 3px rgba(90, 216, 255, .14); }
+  .field select { appearance: none; -webkit-appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%); background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; padding-right: 32px; }
+  .field input:focus, .field textarea:focus, .field select:focus, .note:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .field input::placeholder, .field textarea::placeholder, .note::placeholder { color: var(--text-3); }
   .note { resize: vertical; min-height: 64px; margin-bottom: 10px; }
-  .hint { font-size: 11.5px; color: var(--muted); margin: -4px 2px 12px; line-height: 1.45; }
-  .form-error { min-height: 0; font-size: 12px; color: var(--red); margin: 2px 2px 10px; line-height: 1.4; }
+  .hint { font-size: 11.5px; color: var(--text-2); margin: -3px 2px 10px; line-height: 1.45; }
+  .form-error { font-size: 12px; color: var(--bad); margin: 2px 2px 10px; line-height: 1.4; }
   .form-error:empty { display: none; }
-  .profile-row { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding: 12px; border-radius: 18px; background: rgba(5, 9, 20, .6); border: 1px solid var(--line); box-shadow: inset 0 2px 8px rgba(0, 0, 0, .45); }
-  .profile-name { font-size: 15px; font-weight: 800; margin-bottom: 2px; }
-  .info-rows { display: grid; gap: 2px; }
-  .info-rows > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 4px; border-bottom: 1px solid rgba(124, 166, 255, .1); font-size: 13px; }
-  .info-rows > div:last-child { border-bottom: 0; }
-  .info-rows span { color: var(--muted); }
-  .info-rows b, .info-rows code { font-weight: 800; color: var(--text); font-size: 13px; }
+  .profile-row { display: flex; align-items: center; gap: 11px; margin-bottom: 12px; padding: 11px; border-radius: 12px; background: rgba(8, 8, 8, .6); border: 1px solid var(--line); }
+  .profile-name { font-size: 14.5px; font-weight: 600; margin-bottom: 1px; }
+  .info-rows { display: grid; gap: 0; }
+  .info-rows > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 2px; border-bottom: 1px solid rgba(255, 255, 255, .05); font-size: 12.5px; }
+  .info-rows > div:last-child { border-bottom: 0; padding-bottom: 0; }
+  .info-rows span { color: var(--text-2); }
+  .info-rows b, .info-rows code { font-weight: 600; color: var(--text); font-size: 12.5px; }
 
   /* ---------- Buttons ---------- */
   .btn {
-    position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    padding: 13px 16px; border: 0; border-radius: 16px; overflow: hidden;
-    font-weight: 800; font-size: 14px; letter-spacing: .2px; cursor: pointer;
-    transition: transform .15s cubic-bezier(.2, .9, .3, 1.4), box-shadow .2s, filter .2s;
+    position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    padding: 12px 15px; border: 1px solid transparent; border-radius: var(--r-sm); overflow: hidden;
+    font-weight: 600; font-size: 13.5px; letter-spacing: .1px; cursor: pointer;
+    transition: transform .14s var(--ease), border-color .18s, background .18s, filter .18s;
   }
-  .btn svg { width: 18px; height: 18px; }
-  .btn:active { transform: translateY(2px) scale(.985); }
-  .btn-gold {
-    color: #241703;
-    background: linear-gradient(180deg, #ffe08a, #ffc94d 46%, #efa22e);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), inset 0 -2px 0 rgba(120, 70, 0, .35), 0 12px 24px -10px rgba(255, 190, 70, .65), 0 3px 0 rgba(140, 85, 10, .65);
+  .btn svg { width: 16px; height: 16px; flex: 0 0 auto; }
+  .btn .imico { width: 17px; height: 17px; }
+  .btn:active { transform: scale(.98); }
+  .btn-primary {
+    color: var(--on-accent);
+    background: linear-gradient(180deg, var(--accent-2), var(--accent) 52%, var(--accent-3));
+    box-shadow: 0 1px 0 rgba(255, 255, 255, .28) inset, 0 10px 24px -12px rgba(242, 100, 25, .8);
   }
-  .btn-gold::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .55) 46%, transparent 62%); transform: translateX(-130%); transition: transform .65s; pointer-events: none; }
-  .btn-gold:active::after { transform: translateX(130%); }
-  .btn-ghost {
-    color: var(--text);
-    background: linear-gradient(180deg, rgba(94, 120, 210, .34), rgba(38, 52, 102, .55));
-    border: 1px solid var(--line2);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 10px 20px -12px rgba(0, 0, 0, .8), 0 3px 0 rgba(0, 0, 0, .35);
-  }
+  .btn-primary:hover { filter: brightness(1.06); }
+  .btn-ghost { color: var(--text); background: rgba(255, 255, 255, .035); border-color: var(--line-2); }
+  .btn-ghost:hover { background: var(--hover); border-color: #3d3d3d; }
+  .btn-danger { color: var(--bad); background: rgba(239, 68, 68, .08); border-color: rgba(239, 68, 68, .28); }
   .btn-wide { width: 100%; }
-  .btn-sm { padding: 9px 12px; border-radius: 13px; font-size: 12.5px; }
-  .btn[disabled] { opacity: .55; filter: saturate(.6); pointer-events: none; }
+  .btn-sm { padding: 8px 11px; border-radius: 8px; font-size: 12.5px; }
+  .btn[disabled] { opacity: .5; filter: saturate(.6); pointer-events: none; }
 
   /* ---------- Dock ---------- */
   .dock {
     position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-    width: min(calc(100% - 24px), 532px); display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 8px;
-    border-radius: 26px; z-index: 20;
-    background: linear-gradient(180deg, rgba(30, 42, 82, .94), rgba(9, 14, 30, .97));
-    border: 1px solid var(--line2);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 26px 44px -14px rgba(0, 0, 0, .95), 0 0 0 1px rgba(0, 0, 0, .5);
-    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    width: min(calc(100% - 24px), 532px); display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 6px;
+    border-radius: 18px; z-index: 20;
+    background: rgba(14, 14, 14, .9);
+    border: 1px solid var(--line-2);
+    box-shadow: 0 24px 50px -16px rgba(0, 0, 0, .95), 0 1px 0 rgba(255, 255, 255, .06) inset;
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   }
-  .dock-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 4px 7px; border: 0; border-radius: 18px; background: transparent; color: var(--muted); font-size: 10.5px; font-weight: 800; letter-spacing: .35px; cursor: pointer; transition: all .22s; }
-  .dock-btn svg { width: 22px; height: 22px; transition: transform .25s cubic-bezier(.2, .9, .3, 1.5); }
-  .dock-btn.active { color: #241703; background: linear-gradient(180deg, #ffe08a, #ffc94d 55%, #eda02c); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .82), 0 8px 18px -6px rgba(255, 190, 70, .55), 0 3px 0 rgba(140, 85, 10, .6); }
-  .dock-btn.active svg { transform: translateY(-2px) scale(1.08); }
+  .dock-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px 6px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: var(--text-3); font-size: 10px; font-weight: 600; letter-spacing: .01em; cursor: pointer; transition: all .18s var(--ease); }
+  .dock-btn svg { width: 20px; height: 20px; transition: transform .2s var(--ease); }
+  .dock-btn.active { color: var(--accent-2); background: var(--accent-soft); border-color: var(--accent-line); }
+  .dock-btn.active svg { transform: translateY(-1px); }
 
-  /* ---------- Sheet (task detail) ---------- */
+  /* ---------- Sheet ---------- */
   .sheet-wrap { position: fixed; inset: 0; z-index: 40; }
   .sheet-wrap[hidden], .modal-wrap[hidden] { display: none; }
-  .sheet-backdrop { position: absolute; inset: 0; background: rgba(2, 4, 10, .72); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); opacity: 0; transition: opacity .25s; }
+  .sheet-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .7); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); opacity: 0; transition: opacity .22s; }
   .sheet {
-    position: absolute; left: 50%; bottom: 0; width: min(100%, 560px); max-height: 88dvh; overflow-y: auto;
-    padding: 10px 16px calc(22px + env(safe-area-inset-bottom));
-    border-radius: 28px 28px 0 0;
-    background: linear-gradient(175deg, rgba(40, 56, 106, .98), rgba(10, 15, 32, .99) 40%);
-    border: 1px solid var(--line2); border-bottom: 0;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2), 0 -24px 60px -12px rgba(0, 0, 0, .9);
-    transform: translate(-50%, 46px) rotateX(10deg); transform-origin: bottom center; opacity: 0;
-    transition: transform .32s cubic-bezier(.2, .9, .3, 1.1), opacity .25s;
+    position: absolute; left: 50%; bottom: 0; width: min(100%, 560px); max-height: 90dvh; overflow-y: auto;
+    padding: 10px 15px calc(22px + env(safe-area-inset-bottom));
+    border-radius: 20px 20px 0 0;
+    background: linear-gradient(180deg, #161616, #0b0b0b 42%);
+    border: 1px solid var(--line-2); border-bottom: 0;
+    box-shadow: 0 -24px 60px -12px rgba(0, 0, 0, .9);
+    transform: translate(-50%, 30px); opacity: 0;
+    transition: transform .28s var(--ease), opacity .2s;
   }
   .sheet-wrap.open .sheet-backdrop { opacity: 1; }
-  .sheet-wrap.open .sheet { transform: translate(-50%, 0) rotateX(0deg); opacity: 1; }
-  .sheet-grip { width: 44px; height: 5px; border-radius: 999px; background: rgba(160, 185, 255, .35); margin: 2px auto 12px; }
+  .sheet-wrap.open .sheet { transform: translate(-50%, 0); opacity: 1; }
+  .sheet-grip { width: 40px; height: 4px; border-radius: 999px; background: #3a3a3a; margin: 2px auto 12px; }
   .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-  .sheet-head h2 { margin: 0 0 7px; font-size: 19px; font-weight: 800; letter-spacing: -.2px; line-height: 1.25; }
-  .icon-btn { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 12px; border: 1px solid var(--line); background: rgba(8, 13, 28, .8); color: var(--muted); display: grid; place-items: center; cursor: pointer; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1); }
-  .icon-btn svg { width: 17px; height: 17px; }
-  .sheet-img { width: 100%; max-height: 210px; object-fit: cover; border-radius: 18px; border: 1px solid var(--line2); margin-bottom: 12px; box-shadow: 0 14px 28px -14px rgba(0, 0, 0, .9); }
-  .sheet-block { margin-bottom: 14px; }
-  .sheet-block h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: 1.3px; text-transform: uppercase; color: var(--gold); font-weight: 800; }
-  .instructions { margin: 0 0 10px; padding: 12px 13px; border-radius: 16px; background: rgba(5, 9, 20, .72); border: 1px solid var(--line); font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; box-shadow: inset 0 2px 8px rgba(0, 0, 0, .5); }
-  .status-banner { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 14px; font-size: 12.5px; font-weight: 700; margin-bottom: 12px; line-height: 1.4; }
-  .status-banner svg { width: 17px; height: 17px; flex: 0 0 auto; }
-  .status-pending { color: var(--gold); background: rgba(255, 209, 102, .1); border: 1px solid rgba(255, 209, 102, .3); }
-  .status-done { color: var(--green); background: rgba(57, 227, 164, .1); border: 1px solid rgba(57, 227, 164, .3); }
-  .status-rejected { color: var(--red); background: rgba(255, 95, 126, .1); border: 1px solid rgba(255, 95, 126, .3); }
+  .sheet-head h2 { margin: 0 0 6px; font-family: var(--display); font-size: 19px; font-weight: 700; letter-spacing: -.3px; line-height: 1.25; }
+  .icon-btn { width: 34px; height: 34px; flex: 0 0 auto; border-radius: 9px; border: 1px solid var(--line-2); background: rgba(255, 255, 255, .03); color: var(--text-2); display: grid; place-items: center; cursor: pointer; }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .sheet-img { width: 100%; max-height: 210px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line-2); margin-bottom: 12px; }
+  .sheet-block { margin-bottom: 13px; }
+  .sheet-block h3 { margin: 0 0 6px; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); font-weight: 600; }
+  .instructions { margin: 0 0 9px; padding: 11px 12px; border-radius: 10px; background: rgba(8, 8, 8, .72); border: 1px solid var(--line); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+  .status-banner { display: flex; align-items: center; gap: 8px; padding: 10px 11px; border-radius: 10px; font-size: 12.5px; font-weight: 500; margin-bottom: 12px; line-height: 1.4; border: 1px solid transparent; }
+  .status-banner svg { width: 16px; height: 16px; flex: 0 0 auto; }
+  .status-warn { color: var(--warn); background: rgba(245, 158, 11, .09); border-color: rgba(245, 158, 11, .28); }
+  .status-ok { color: var(--ok); background: rgba(34, 197, 94, .09); border-color: rgba(34, 197, 94, .28); }
+  .status-bad { color: var(--bad); background: rgba(239, 68, 68, .09); border-color: rgba(239, 68, 68, .28); }
+  .status-info { color: var(--info); background: rgba(96, 165, 250, .09); border-color: rgba(96, 165, 250, .28); }
   .upload {
-    display: flex; align-items: center; gap: 12px; padding: 13px; border-radius: 18px; cursor: pointer;
-    border: 1.5px dashed var(--line2); background: rgba(5, 9, 20, .66);
-    margin-bottom: 11px; transition: border-color .2s, background .2s;
+    display: flex; align-items: center; gap: 11px; padding: 12px; border-radius: 12px; cursor: pointer;
+    border: 1.5px dashed var(--line-2); background: rgba(8, 8, 8, .6); margin-bottom: 10px; transition: border-color .18s;
   }
-  .upload:active { background: rgba(12, 20, 44, .8); }
-  .upload-icon { width: 40px; height: 40px; flex: 0 0 auto; border-radius: 13px; display: grid; place-items: center; color: var(--cyan); background: linear-gradient(160deg, rgba(90, 216, 255, .18), rgba(40, 70, 150, .25)); border: 1px solid rgba(90, 216, 255, .28); }
-  .upload b { display: block; font-size: 13px; margin-bottom: 1px; }
-  .upload small { font-size: 11.5px; color: var(--muted); }
-  .upload img { width: 100%; max-height: 180px; object-fit: cover; border-radius: 13px; border: 1px solid var(--line2); }
+  .upload:hover { border-color: var(--accent-line); }
+  .upload-icon { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 10px; display: grid; place-items: center; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .upload b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 1px; }
+  .upload small { font-size: 11px; color: var(--text-2); }
+  .upload img { width: 100%; max-height: 180px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line-2); }
+  .breakdown { display: grid; gap: 0; padding: 11px 12px; border-radius: 10px; background: rgba(8, 8, 8, .72); border: 1px solid var(--line); margin-bottom: 10px; }
+  .breakdown > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 12.5px; color: var(--text-2); }
+  .breakdown b { color: var(--text); font-weight: 600; }
+  .breakdown .total { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 9px; color: var(--text); font-weight: 600; }
+  .breakdown .total b { font-family: var(--mono); font-weight: 500; color: var(--accent-2); }
+  .wiz-dots { display: flex; gap: 4px; margin-bottom: 12px; }
+  .wiz-dots i { height: 3px; flex: 1; border-radius: 999px; background: rgba(255, 255, 255, .08); }
+  .wiz-dots i.on { background: var(--accent); }
+  .wiz-step { font-size: 11px; color: var(--accent-2); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 4px; }
+  .wiz-title { font-family: var(--display); font-size: 19px; font-weight: 700; margin: 0 0 6px; letter-spacing: -.2px; }
+  .wiz-hint { font-size: 12.5px; color: var(--text-2); line-height: 1.5; margin: 0 0 13px; }
+  .wiz-nav { display: flex; gap: 8px; margin-top: 4px; }
+  .wiz-nav .btn-primary, .wiz-nav .btn-wide { flex: 1; }
+  .amount-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .amount-chip { padding: 7px 11px; border-radius: 8px; border: 1px solid var(--line-2); background: rgba(255, 255, 255, .03); font-family: var(--mono); font-size: 12px; color: var(--text); cursor: pointer; }
+  .amount-chip.on { border-color: var(--accent-line); color: var(--accent-2); background: var(--accent-soft); }
+  .content-box { margin: 0 0 8px; padding: 10px 11px; border-radius: 10px; background: rgba(8, 8, 8, .8); border: 1px solid var(--line); font-family: var(--mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; color: #e7e5e4; max-height: 150px; overflow-y: auto; }
+  .gate-list { display: grid; gap: 8px; margin-bottom: 12px; }
 
-  /* ---------- Modal (rules) ---------- */
-  .modal-wrap { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; perspective: 1000px; }
-  .modal-backdrop { position: absolute; inset: 0; background: rgba(2, 4, 10, .78); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); opacity: 0; transition: opacity .25s; }
-  .modal-card { position: relative; width: min(100%, 460px); max-height: 86dvh; overflow-y: auto; padding: 18px 16px 16px; border-radius: 26px; opacity: 0; transform: translateY(18px) rotateX(8deg) scale(.97); transition: transform .3s cubic-bezier(.2, .9, .3, 1.15), opacity .25s; }
+  /* ---------- Modal ---------- */
+  .modal-wrap { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; }
+  .modal-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .76); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); opacity: 0; transition: opacity .22s; }
+  .modal-card { position: relative; width: min(100%, 460px); max-height: 86dvh; overflow-y: auto; padding: 17px 15px 15px; border-radius: 18px; background: linear-gradient(180deg, #171717, #0c0c0c 55%); border: 1px solid var(--line-2); box-shadow: var(--shadow-pop); opacity: 0; transform: translateY(14px) scale(.98); transition: transform .26s var(--ease), opacity .2s; margin-bottom: 0; }
   .modal-wrap.open .modal-backdrop { opacity: 1; }
   .modal-wrap.open .modal-card { opacity: 1; transform: none; }
-  .modal-head { display: flex; align-items: center; gap: 11px; margin-bottom: 13px; }
-  .modal-head .medal { width: 44px; height: 44px; flex: 0 0 auto; border-radius: 15px; display: grid; place-items: center; color: #241703; background: linear-gradient(160deg, #ffe391, #ffc94d 50%, #e89a26); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 10px 20px -8px rgba(255, 190, 70, .6), 0 3px 0 rgba(140, 85, 10, .6); }
-  .modal-head .medal svg { width: 22px; height: 22px; }
-  .modal-head h2 { margin: 0; font-size: 18px; font-weight: 800; }
-  .modal-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
-  .rule-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
-  .rule-list li { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border-radius: 13px; background: rgba(5, 9, 20, .62); border: 1px solid rgba(124, 166, 255, .12); }
-  .rule-list li span { width: 22px; height: 22px; flex: 0 0 auto; border-radius: 8px; display: grid; place-items: center; font-size: 11px; font-weight: 900; color: var(--cyan); background: rgba(90, 216, 255, .12); border: 1px solid rgba(90, 216, 255, .25); }
-  .rule-list p { margin: 0; font-size: 12.5px; line-height: 1.45; color: #d5def7; }
-  .modal-card .btn { margin-top: 8px; }
+  .modal-head { display: flex; align-items: center; gap: 11px; margin-bottom: 12px; }
+  .modal-head .medal { width: 40px; height: 40px; flex: 0 0 auto; border-radius: 11px; display: grid; place-items: center; color: #fff; background: linear-gradient(160deg, var(--accent-2), var(--accent) 52%, var(--accent-3)); }
+  .modal-head .medal svg { width: 19px; height: 19px; }
+  .modal-head h2 { margin: 0; font-family: var(--display); font-size: 18px; font-weight: 700; }
+  .modal-head p { margin: 2px 0 0; font-size: 12px; color: var(--text-2); }
+  .rule-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; }
+  .rule-list li { display: flex; gap: 9px; align-items: flex-start; padding: 8px 9px; border-radius: 9px; background: rgba(8, 8, 8, .6); border: 1px solid var(--line); }
+  .rule-list li span { width: 20px; height: 20px; flex: 0 0 auto; border-radius: 6px; display: grid; place-items: center; font-family: var(--mono); font-size: 10.5px; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .rule-list p { margin: 0; font-size: 12.5px; line-height: 1.45; color: #d6d3d1; }
+  .modal-card .btn { margin-top: 7px; }
 
   /* ---------- Toast & loading ---------- */
   .toast {
-    position: fixed; left: 50%; bottom: calc(94px + env(safe-area-inset-bottom)); transform: translate(-50%, 16px);
-    max-width: min(calc(100% - 32px), 420px); padding: 11px 16px; border-radius: 15px; z-index: 70;
-    font-size: 13px; font-weight: 700; text-align: center; line-height: 1.4;
-    color: #241703; background: linear-gradient(180deg, #ffe08a, #ffc94d 60%, #eda02c);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), 0 18px 34px -12px rgba(0, 0, 0, .85), 0 3px 0 rgba(140, 85, 10, .6);
-    opacity: 0; pointer-events: none; transition: opacity .25s, transform .3s cubic-bezier(.2, .9, .3, 1.3);
+    position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translate(-50%, 14px);
+    max-width: min(calc(100% - 32px), 420px); padding: 10px 15px; border-radius: 11px; z-index: 70;
+    font-size: 12.5px; font-weight: 600; text-align: center; line-height: 1.4;
+    color: var(--text); background: #1a1a1a; border: 1px solid var(--line-2);
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .9);
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .24s var(--ease);
   }
+  .toast::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: middle; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
-
   .loading, .fatal { min-height: 70dvh; display: grid; place-items: center; text-align: center; padding: 20px; }
-  .spinner { width: 46px; height: 46px; border-radius: 50%; margin: 0 auto 14px; border: 3px solid rgba(124, 166, 255, .18); border-top-color: var(--gold); border-right-color: var(--cyan); animation: spin 1s linear infinite; box-shadow: 0 0 26px -6px rgba(255, 190, 70, .55); }
+  .spinner { width: 38px; height: 38px; border-radius: 50%; margin: 0 auto 14px; border: 2.5px solid rgba(255, 255, 255, .1); border-top-color: var(--accent); animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .loading p { color: var(--muted); font-size: 13px; margin: 0; }
-  .fatal .panel { padding: 24px 20px; max-width: 380px; }
-  .fatal .medal { width: 56px; height: 56px; margin: 0 auto 12px; border-radius: 18px; display: grid; place-items: center; color: var(--gold); background: linear-gradient(160deg, rgba(255, 209, 102, .2), rgba(80, 60, 20, .3)); border: 1px solid rgba(255, 209, 102, .32); }
-  .fatal .medal svg { width: 26px; height: 26px; }
-  .fatal h2 { margin: 0 0 6px; font-size: 19px; }
-  .fatal p { margin: 0 0 14px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+  .loading p { color: var(--text-2); font-size: 13px; margin: 0; }
+  .fatal .panel { padding: 22px 18px; max-width: 380px; }
+  .fatal .medal { width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 13px; display: grid; place-items: center; color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .fatal .medal svg { width: 22px; height: 22px; }
+  .fatal h2 { margin: 0 0 6px; font-family: var(--display); font-size: 19px; }
+  .fatal p { margin: 0 0 14px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
 
   @media (max-width: 360px) {
-    .page-head h1 { font-size: 22px; }
-    .balance .amt { font-size: 20px; }
+    .page-head h1 { font-size: 23px; }
+    .hero-amount { font-size: 29px; }
     .hero-actions { grid-template-columns: 1fr; }
-    .seg-btn { font-size: 10.5px; gap: 3px; }
-    .seg-btn svg { display: none; }
+    .seg-btn { font-size: 11px; gap: 4px; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
@@ -382,12 +430,7 @@
 </style>
 </head>
 <body>
-<div class="bg" aria-hidden="true">
-  <div class="orb a"></div>
-  <div class="orb b"></div>
-  <div class="orb c"></div>
-  <div class="grid"></div>
-</div>
+<div class="bg" aria-hidden="true"><div class="stars"></div></div>
 
 <div id="root" class="app"></div>
 <div id="sheet" class="sheet-wrap" hidden></div>
@@ -401,13 +444,15 @@
   // ---------------------------------------------------------------- Telegram
   var tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
   var initData = "";
+  var startParam = "";
   try {
     if (tg) {
       tg.ready();
       tg.expand();
-      if (tg.setHeaderColor) tg.setHeaderColor("#05070f");
-      if (tg.setBackgroundColor) tg.setBackgroundColor("#05070f");
+      if (tg.setHeaderColor) tg.setHeaderColor("#050505");
+      if (tg.setBackgroundColor) tg.setBackgroundColor("#050505");
       initData = tg.initData || "";
+      startParam = (tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
     }
   } catch (e) { /* older Telegram clients */ }
 
@@ -415,13 +460,15 @@
     try { if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light"); } catch (e) {}
   }
 
-  // ---------------------------------------------------------------- Icons
+  // ---------------------------------------------------------------- Line icons
   var ICONS = {
     home: '<path d="M3 11.2 12 3.5l9 7.7"/><path d="M5.5 10v10.5h13V10"/><path d="M9.7 20.5v-6.2h4.6v6.2"/>',
     tasks: '<rect x="5" y="4.5" width="14" height="16" rx="3"/><path d="M9 3.5h6v2.6H9z"/><path d="m8.8 12.3 2.1 2.1 4.3-4.3"/><path d="M8.8 17.2h6.4"/>',
+    store: '<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5h16v1.8a2.7 2.7 0 0 1-5.3 0 2.7 2.7 0 0 1-5.4 0 2.7 2.7 0 0 1-5.3 0V9.5Z"/><path d="M5.5 13.5v6.8h13v-6.8"/><path d="M10 20.3v-4.6h4v4.6"/>',
     refer: '<circle cx="9" cy="8" r="3.2"/><path d="M2.8 20c.6-3.3 3-5.2 6.2-5.2s5.6 1.9 6.2 5.2"/><path d="M16.5 5.2a3 3 0 0 1 0 5.8"/><path d="M18 14.9c2 .7 3.2 2.4 3.5 5.1"/>',
     wallet: '<rect x="3" y="6" width="18" height="13" rx="3.2"/><path d="M3 9.8h18"/><path d="M15.5 14.5h2.6"/>',
     arrowRight: '<path d="M5 12h13"/><path d="m13 6.5 5.5 5.5L13 17.5"/>',
+    arrowLeft: '<path d="M19 12H6"/><path d="m11 6.5-5.5 5.5L11 17.5"/>',
     link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
     upload: '<path d="M12 16V4"/><path d="m7 8.5 5-5 5 5"/><path d="M4 16.5v2.2A1.8 1.8 0 0 0 5.8 20.5h12.4a1.8 1.8 0 0 0 1.8-1.8v-2.2"/>',
     check: '<path d="m4.5 12.5 5 5L19.5 6.5"/>',
@@ -434,11 +481,28 @@
     user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.7-3.6 3.4-5.6 7.2-5.6s6.5 2 7.2 5.6"/>',
     info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><path d="M12 7.8h.01"/>',
     coin: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.8c.5-.9 1.4-1.3 2.5-1.3 1.5 0 2.4.8 2.4 1.9 0 2.6-5 1.3-5 3.9 0 1.1 1 1.9 2.6 1.9 1.1 0 2-.4 2.5-1.3"/><path d="M12 6.8v1.7M12 15.8V18"/>',
-    star: '<path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>'
+    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>',
+    play: '<circle cx="12" cy="12" r="9"/><path d="m10 8.5 5.5 3.5-5.5 3.5v-7Z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    trash: '<path d="M4.5 7h15"/><path d="M9.5 7V5h5v2"/><path d="M6.5 7l.8 12.2A1.8 1.8 0 0 0 9.1 21h5.8a1.8 1.8 0 0 0 1.8-1.8L17.5 7"/>',
+    alert: '<path d="M12 4 3 19.5h18L12 4Z"/><path d="M12 10v4.5"/><path d="M12 17h.01"/>',
+    download: '<path d="M12 4v12"/><path d="m7 11.5 5 5 5-5"/><path d="M4 19.5h16"/>',
+    cash: '<rect x="3" y="6.5" width="18" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 10v4M17.5 10v4"/>',
+    gift: '<rect x="4" y="9" width="16" height="11" rx="2"/><path d="M4 13h16M12 9v11"/><path d="M12 9c-1.8 0-4-.7-4-2.5C8 5 10 5 12 9Zm0 0c1.8 0 4-.7 4-2.5C16 5 14 5 12 9Z"/>',
+    bolt: '<path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z"/>'
   };
   function icon(name, cls) {
-    return '<svg class="ico ' + (cls || "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
+    return '<svg class="ico ' + (cls || "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + '</svg>';
   }
+  // Real brand image icons where they matter (MiniPay, Tether, Paystack).
+  function imgIcon(src, cls) {
+    return '<img class="imico ' + (cls || "") + '" src="' + src + '" alt="" loading="lazy">';
+  }
+  var BRAND = {
+    minipay: "/icons/minipay.svg",
+    usdt: "/icons/usdt-coin.png",
+    paystack: "/icons/paystack.svg"
+  };
 
   // ---------------------------------------------------------------- Helpers
   function esc(value) {
@@ -451,6 +515,24 @@
     var text = n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
     return (currency === "USD" ? "$" : "\u20a6") + text;
   }
+  function shortText(text, limit) {
+    var clean = String(text || "").replace(/\s+/g, " ").trim();
+    return clean.length > limit ? clean.slice(0, limit - 1) + "\u2026" : clean;
+  }
+  function timeAgo(ms) {
+    if (!ms) return "";
+    var diff = Math.max(0, Date.now() - ms);
+    var mins = Math.floor(diff / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return mins + "m ago";
+    var hrs = Math.floor(mins / 60);
+    if (hrs < 24) return hrs + "h ago";
+    return Math.floor(hrs / 24) + "d ago";
+  }
+  function pct(filled, total) {
+    if (!total) return 0;
+    return Math.min(100, Math.round((Number(filled) / Number(total)) * 100));
+  }
 
   // ---------------------------------------------------------------- State
   var RULES = [
@@ -460,27 +542,58 @@
     "Send one submission for each task. Wait for the admin to review it.",
     "Do not send the same screenshot for more than one task.",
     "The admin can accept or reject any submission. The admin's decision is final.",
-    "Payment is sent only after the admin accepts your task.",
+    "Payment is added to your wallet only after the admin accepts your task.",
     "Add your payout details before you submit: a Nigeria bank account, MiniPay or USDT (TRC20).",
     "Give correct payout details. Wrong details can make you lose your pay.",
+    "Withdrawals are open on Friday and Monday only, inside the admin limits.",
+    "If you post your own task, other users do it. Your reward budget is held until the task ends.",
     "If you cheat, your submissions are rejected and you can be blocked."
   ];
 
   function demoData() {
     return {
       ok: true,
-      user: { id: 0, name: "Demo Player", username: "demo_user" },
-      rulesAccepted: false,
+      user: { id: 8108067428, name: "Demo Player", username: "demo_user", isAdmin: false },
+      gate: { required: false, joined: true, channels: [{ label: "Srank Empire", url: "https://t.me/srankempire" }] },
+      rulesAccepted: true,
       rules: RULES,
       payout: null,
+      payoutSettings: { min: 2000, max: 100000, isPayoutDay: true, days: ["Friday", "Monday"], nextDay: "Friday", nextInDays: 2, usdRate: 1600 },
       tasks: [
-        { id: 1, title: "Follow our Telegram channel", instructions: "Join @srankempire on Telegram.\nStay in the channel.\nThen send a clear screenshot of the channel page.", link: "https://t.me/srankempire", rewardLabel: "\u20a6500", rewardCurrency: "NGN", image: null, status: "none", reviewNote: null },
-        { id: 2, title: "Share the bot with 3 friends", instructions: "Send your referral link to 3 friends on Telegram.\nWait until they start the bot.\nThen send a screenshot of your Refer page.", link: null, rewardLabel: "\u20a61,000", rewardCurrency: "NGN", image: null, status: "pending", reviewNote: null },
-        { id: 3, title: "Join the community group", instructions: "Join our Telegram group and say hello.\nSend a screenshot of your first message.", link: "https://t.me/srankempire", rewardLabel: "$1", rewardCurrency: "USD", image: null, status: "none", reviewNote: null }
+        { id: 1, title: "Follow our Telegram channel", description: "Join our channel and stay in it.", instructions: "Open @srankempire on Telegram.\nTap Join and stay in the channel.\nThen send a clear screenshot of the channel page.", proof: "Screenshot the channel page with the Join button showing Joined.", link: "https://t.me/srankempire", rewardLabel: "\u20a6500", rewardCurrency: "NGN", image: null, status: "none", reviewNote: null, slotsTotal: 100, slotsFilled: 37, isOwn: false, byUser: false, creator: null },
+        { id: 2, title: "Share the bot with 3 friends", description: "Invite friends to the bot.", instructions: "Send your referral link to 3 friends on Telegram.\nWait until they start the bot.\nThen send a screenshot of your Refer page.", proof: "Screenshot your Refer page showing 3 friends joined.", link: null, rewardLabel: "\u20a61,000", rewardCurrency: "NGN", image: null, status: "pending", reviewNote: null, slotsTotal: 100, slotsFilled: 64, isOwn: false, byUser: true, creator: "@ada" },
+        { id: 3, title: "Try MiniPay and share your profile", description: "Open MiniPay and screenshot your profile.", instructions: "Open your MiniPay app.\nGo to your profile page.\nSend a screenshot that shows your profile.", proof: "Screenshot your profile page and show your balance.", link: null, rewardLabel: "\u20a6800", rewardCurrency: "NGN", image: null, status: "none", reviewNote: null, slotsTotal: 120, slotsFilled: 5, isOwn: false, byUser: false, creator: null }
       ],
-      wallet: { approved: { NGN: 1500, USD: 0 }, pending: { NGN: 1000, USD: 1 }, completed: 3, underReview: 1, rejected: 0 },
+      myTasks: [
+        { id: 9, title: "Visit my store page", reviewStatus: "pending", reviewNote: null, active: false, slotsTotal: 100, slotsFilled: 0, reward: 300, rewardLabel: "\u20a6300", pool: 30000, fee: 3000, total: 33000, createdAt: Date.now() - 3600000 }
+      ],
+      wallet: { approved: { NGN: 1500, USD: 4 }, pending: { NGN: 1000, USD: 0 }, available: { NGN: 4500, USD: 4 }, completed: 3, underReview: 1, rejected: 0 },
+      walletTx: [
+        { id: 3, kind: "task_reward", label: "Task: Follow our Telegram channel", amount: 500, currency: "NGN", createdAt: Date.now() - 7200000 },
+        { id: 2, kind: "topup", label: "Top-up tg8108_demo", amount: 4000, currency: "NGN", createdAt: Date.now() - 86400000 },
+        { id: 1, kind: "store_sale", label: "Sale: Premium cookies pack", amount: 2700, currency: "NGN", createdAt: Date.now() - 172800000 }
+      ],
+      withdrawals: [
+        { id: 1, currency: "NGN", amount: 2000, amountLabel: "\u20a62000", status: "pending", adminNote: null, createdAt: Date.now() - 500000 }
+      ],
       referrals: 4,
-      referralLink: "https://t.me/srankcheck_bot?start=ref_0"
+      referralLink: "https://t.me/srankcheck_bot?start=ref_8108067428",
+      taskPolicy: { minSlots: 100, maxSlots: 100000, minReward: 200, maxReward: 1000, minPool: 5000, feeRate: 0.1, currency: "NGN" },
+      store: {
+        sellerFee: 3000, commissionRate: 0.05, txFeeRate: 0.05,
+        categories: ["Methods & Tips", "Hacks & Tricks", "Premium Accounts", "Premium Cookies", "Digital Tools", "Other Digital"],
+        isSeller: false, isAdmin: false, canSell: false,
+        items: [
+          { id: 1, title: "Premium cookies pack (fresh)", description: "Fresh cookie files for testing premium accounts. Delivered as text after purchase.", category: "Premium Cookies", price: 1500, priceLabel: "\u20a61500", image: null, seller: "@ada", salesCount: 12, mine: false, owned: true },
+          { id: 2, title: "MiniPay farming guide + tips", description: "Step by step guide with tips to stay safe and complete tasks faster.", category: "Methods & Tips", price: 800, priceLabel: "\u20a6800", image: null, seller: "@tunde", salesCount: 7, mine: false, owned: false }
+        ],
+        myItems: [],
+        purchases: [
+          { id: 1, itemId: 1, itemTitle: "Premium cookies pack (fresh)", category: "Premium Cookies", content: "Paste the cookie string into your browser extension.\nRef: CK-8842-PREMIUM", priceLabel: "\u20a61500", createdAt: Date.now() - 172800000 }
+        ]
+      },
+      ads: { rewarded: true, blockId: "demo", rewardNgn: 5, dailyLimit: 10, bannerImage: null, bannerLink: null, watchedToday: 2, remaining: 8 },
+      paystackEnabled: true
     };
   }
 
@@ -494,12 +607,25 @@
     rulesPrompted: false,
     rulesError: "",
     rulesBusy: false,
+    // task sheet
+    sheet: null,
     sheetTask: null,
     sheetFile: null,
     sheetPreview: null,
     sheetNote: "",
     sheetError: "",
     sheetBusy: false,
+    tasksSeg: "earn",
+    storeSeg: "shop",
+    // post task wizard
+    post: { step: 0, title: "", description: "", instructions: "", proof: "", slots: "", reward: "", link: "", file: null, preview: "", error: "", busy: false },
+    // store item form
+    itemForm: { title: "", category: "", description: "", price: "", content: "", file: null, preview: "", error: "", busy: false },
+    // top up
+    topup: { amount: "", busy: false, error: "", pendingRef: "", checking: false },
+    // withdraw
+    withdraw: { currency: "NGN", amount: "", busy: false, error: "" },
+    // payout
     payoutForm: { method: "bank", bankName: "", accountNumber: "", accountName: "", walletAddress: "" },
     payoutError: "",
     payoutBusy: false
@@ -517,7 +643,7 @@
       res = await fetch("/api/app/" + action, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(Object.assign({ initData: initData }, payload || {}))
+        body: JSON.stringify(Object.assign({ initData: initData, startParam: startParam }, payload || {}))
       });
     } catch (e) {
       var netErr = new Error("No connection. Try again.");
@@ -546,6 +672,26 @@
     state.payoutError = "";
   }
 
+  function applyData(res, silent) {
+    state.data = res;
+    state.loading = false;
+    state.error = "";
+    if (res && res.notice) toast(res.notice);
+    render();
+    if (!silent) haptic();
+  }
+
+  async function refresh() {
+    try {
+      var res = await api("data");
+      applyData(res, true);
+      return true;
+    } catch (e) {
+      toast(e.message || "Could not refresh.");
+      return false;
+    }
+  }
+
   async function init() {
     state.loading = true;
     state.error = "";
@@ -561,6 +707,16 @@
       state.data = await api("data");
       state.preview = false;
       syncPayoutForm();
+      // Paystack returns to the app with ?reference= or ?trxref=.
+      var params = new URLSearchParams(window.location.search);
+      var ref = params.get("reference") || params.get("trxref");
+      if (!ref) {
+        try { ref = window.localStorage.getItem("tgb_pending_ref") || ""; } catch (e) {}
+      }
+      if (ref && state.data.paystackEnabled) {
+        state.topup.pendingRef = ref;
+        verifyTopup(ref, true);
+      }
     } catch (e) {
       state.error = e.message || "Could not load.";
     }
@@ -575,167 +731,425 @@
     el.textContent = message;
     el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2600);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 3000);
   }
 
-  // ---------------------------------------------------------------- Views
-  function statusPill(status) {
-    if (status === "pending") return '<span class="pill pill-pending">In review</span>';
-    if (status === "approved") return '<span class="pill pill-done">Accepted</span>';
-    if (status === "rejected") return '<span class="pill pill-rejected">Rejected</span>';
-    return '<span class="pill pill-open">Open</span>';
+  // ---------------------------------------------------------------- Pills
+  function taskPill(status) {
+    if (status === "pending") return '<span class="pill pill-warn">In review</span>';
+    if (status === "approved") return '<span class="pill pill-ok">Accepted</span>';
+    if (status === "rejected") return '<span class="pill pill-bad">Rejected</span>';
+    return '<span class="pill pill-info">Open</span>';
+  }
+  function reviewPill(task) {
+    if (task.reviewStatus === "pending") return '<span class="pill pill-warn">Waiting review</span>';
+    if (task.reviewStatus === "rejected") return '<span class="pill pill-bad">Rejected</span>';
+    return task.active ? '<span class="pill pill-ok">Open</span>' : '<span class="pill pill-muted">Ended</span>';
+  }
+  function itemPill(status) {
+    if (status === "pending") return '<span class="pill pill-warn">Waiting review</span>';
+    if (status === "rejected") return '<span class="pill pill-bad">Rejected</span>';
+    if (status === "removed") return '<span class="pill pill-muted">Removed</span>';
+    return '<span class="pill pill-ok">On sale</span>';
+  }
+  function wdPill(status) {
+    if (status === "pending") return '<span class="pill pill-warn">Waiting admin</span>';
+    if (status === "approved") return '<span class="pill pill-ok">Paid</span>';
+    return '<span class="pill pill-bad">Rejected</span>';
   }
 
+  // ---------------------------------------------------------------- Header & shell
+  function topbar(d) {
+    return '' +
+      '<header class="topbar">' +
+        '<div class="brand">' +
+          '<div class="brand-badge">T&amp;G</div>' +
+          '<div><div class="brand-name">Task &amp; Gmail</div><div class="brand-sub">Earning arena</div></div>' +
+        '</div>' +
+        '<div class="user-chip">' +
+          '<div class="avatar">' + esc((d.user.name || "U").slice(0, 1).toUpperCase()) + '</div>' +
+          '<div class="user-meta"><span>' + esc(d.user.name) + '</span><span>' + (d.user.isAdmin ? "Admin" : (d.user.username ? "@" + esc(d.user.username) : "Player")) + '</span></div>' +
+        '</div>' +
+      '</header>';
+  }
+
+  // ---------------------------------------------------------------- Home
   function homeView(d) {
     var w = d.wallet;
-    var openTasks = d.tasks.length;
-    return '' +
-      '<section class="hero panel">' +
-        '<div class="hero-glow"></div><div class="hero-glow two"></div>' +
-        '<div class="hero-top"><span class="eyebrow">Total earned</span><span class="hero-badge">' + icon("shield") + ' Safe payouts</span></div>' +
-        '<div class="balance-row">' +
-          '<div class="balance"><span class="cur">NGN</span><span class="amt">' + money(w.approved.NGN, "NGN") + '</span></div>' +
-          '<div class="balance"><span class="cur">USD</span><span class="amt">' + money(w.approved.USD, "USD") + '</span></div>' +
-        '</div>' +
-        '<div class="hero-pending">' + icon("clock") + '<span>' + money(w.pending.NGN, "NGN") + ' + ' + money(w.pending.USD, "USD") + ' pending review</span></div>' +
-        '<div class="hero-actions">' +
-          '<button class="btn btn-gold" data-tab="tasks">' + icon("tasks") + ' Browse tasks</button>' +
-          '<button class="btn btn-ghost" data-tab="refer">' + icon("refer") + ' Invite</button>' +
-        '</div>' +
-      '</section>' +
-      '<section class="stat-grid">' +
-        '<div class="stat panel"><div class="stat-icon">' + icon("check") + '</div><div class="stat-num">' + (w.completed || 0) + '</div><div class="stat-label">Tasks done</div></div>' +
-        '<div class="stat panel"><div class="stat-icon">' + icon("clock") + '</div><div class="stat-num">' + (w.underReview || 0) + '</div><div class="stat-label">In review</div></div>' +
-        '<div class="stat panel"><div class="stat-icon">' + icon("refer") + '</div><div class="stat-num">' + (d.referrals || 0) + '</div><div class="stat-label">Invited</div></div>' +
-      '</section>' +
-      '<section class="panel how">' +
-        '<h2 class="panel-title">' + icon("info") + ' How it works</h2>' +
-        '<ol class="steps">' +
-          '<li><span class="step-num">1</span><div><b>Take a task</b><span>Open Tasks, read the instructions and do the task.</span></div></li>' +
-          '<li><span class="step-num">2</span><div><b>Send proof</b><span>Upload a clear screenshot of the finished task.</span></div></li>' +
-          '<li><span class="step-num">3</span><div><b>Get paid</b><span>The admin accepts it, then pays your reward to your payout details.</span></div></li>' +
-        '</ol>' +
-      '</section>' +
-      '<section class="quick-grid">' +
-        '<button class="quick panel" data-tab="wallet"><span class="q-icon">' + icon("wallet") + '</span><span><b>Wallet &amp; Profile</b><small>' + (d.payout ? "Payout details set" : "Set your payout details") + '</small></span>' + icon("arrowRight") + '</button>' +
-        '<button class="quick panel" data-tab="tasks"><span class="q-icon">' + icon("tasks") + '</span><span><b>Tasks</b><small>' + openTasks + ' open task' + (openTasks === 1 ? "" : "s") + ' · ' + (d.payout ? "payout ready" : "payout needed") + '</small></span>' + icon("arrowRight") + '</button>' +
+    var ps = d.payoutSettings;
+    var openTasks = (d.tasks || []).length;
+    var ads = d.ads || {};
+    var adsHtml = "";
+    if (ads.rewarded || ads.bannerImage) {
+      adsHtml = '<section class="panel">' +
+        '<h2 class="panel-title">' + icon("spark") + ' Earn with ads</h2>' +
+        (ads.bannerImage ? '<a href="' + esc(ads.bannerLink || "#") + '" data-action="open-link" data-url="' + esc(ads.bannerLink || "") + '"><img class="ads-banner" src="' + esc(ads.bannerImage) + '" alt="Sponsored"></a>' : '') +
+        (ads.rewarded
+          ? '<div class="ad-row">' +
+              '<span class="ad-ico">' + icon("play") + '</span>' +
+              '<span class="ad-main"><b>Watch an ad, earn ' + esc(money(ads.rewardNgn, "NGN")) + '</b><small>' + (ads.remaining || 0) + ' of ' + ads.dailyLimit + ' left today</small></span>' +
+              '<button class="btn btn-primary btn-sm" data-action="watch-ad"' + (ads.remaining > 0 ? '' : ' disabled') + '>Watch</button>' +
+            '</div>'
+          : '') +
       '</section>';
+    }
+    var tx = (d.walletTx || []).slice(0, 3);
+    return '' +
+      '<div class="view">' +
+        '<section class="hero panel">' +
+          '<div class="hero-glow"></div>' +
+          '<div class="hero-top">' +
+            '<span class="eyebrow">Available balance</span>' +
+            '<span class="badge ' + (ps.isPayoutDay ? "badge-ok" : "badge-accent") + '">' + icon("clock") + (ps.isPayoutDay ? "Payout day is open" : "Payouts: Fri & Mon") + '</span>' +
+          '</div>' +
+          '<div class="hero-amount">' + money(w.available.NGN, "NGN") + '</div>' +
+          '<div class="hero-sub">' +
+            '<span>USD <b>' + money(w.available.USD, "USD") + '</b></span>' +
+            '<span>In review <b>' + money(w.pending.NGN, "NGN") + '</b></span>' +
+            '<span>Withdrawal limits <b>' + money(ps.min, "NGN") + ' – ' + money(ps.max, "NGN") + '</b></span>' +
+          '</div>' +
+          '<div class="hero-actions">' +
+            '<button class="btn btn-primary" data-tab="tasks">' + icon("tasks") + ' Earn tasks</button>' +
+            '<button class="btn btn-ghost" data-action="open-post">' + icon("plus") + ' Post a task</button>' +
+          '</div>' +
+        '</section>' +
+        adsHtml +
+        '<section class="stat-grid">' +
+          '<div class="stat panel"><div class="stat-icon">' + icon("check") + '</div><div class="stat-num">' + (w.completed || 0) + '</div><div class="stat-label">Tasks done</div></div>' +
+          '<div class="stat panel"><div class="stat-icon">' + icon("clock") + '</div><div class="stat-num">' + (w.underReview || 0) + '</div><div class="stat-label">In review</div></div>' +
+          '<div class="stat panel"><div class="stat-icon">' + icon("refer") + '</div><div class="stat-num">' + (d.referrals || 0) + '</div><div class="stat-label">Invited</div></div>' +
+        '</section>' +
+        '<section class="panel">' +
+          '<h2 class="panel-title">' + icon("info") + ' How it works</h2>' +
+          '<ol class="steps">' +
+            '<li><span class="step-num">1</span><div><b>Take a task</b><span>Open Tasks, read the details and do the task as the instructions say.</span></div></li>' +
+            '<li><span class="step-num">2</span><div><b>Send proof</b><span>Upload the exact screenshot the task asks for.</span></div></li>' +
+            '<li><span class="step-num">3</span><div><b>Get paid in your wallet</b><span>The admin accepts it and the reward goes to your balance.</span></div></li>' +
+            '<li><span class="step-num">4</span><div><b>Withdraw on Friday or Monday</b><span>Top up, buy from the store or withdraw inside the limits.</span></div></li>' +
+          '</ol>' +
+        '</section>' +
+        '<section class="quick-grid">' +
+          '<button class="quick panel" data-tab="store"><span class="q-icon">' + icon("store") + '</span><span><b>Digital store</b><small>Buy methods, tips, premium accounts and cookies</small></span>' + icon("arrowRight") + '</button>' +
+          '<button class="quick panel" data-tab="wallet"><span class="q-icon">' + icon("wallet") + '</span><span><b>Wallet &amp; Profile</b><small>' + (d.payout ? "Payout details set" : "Add payout details to withdraw") + '</small></span>' + icon("arrowRight") + '</button>' +
+          '<button class="quick panel" data-tab="tasks"><span class="q-icon">' + icon("tasks") + '</span><span><b>Tasks</b><small>' + openTasks + ' open task' + (openTasks === 1 ? "" : "s") + ' · ' + (d.payout ? "payout ready" : "payout needed") + '</small></span>' + icon("arrowRight") + '</button>' +
+        '</section>' +
+        (tx.length
+          ? '<section class="panel" style="margin-top:12px"><h2 class="panel-title">' + icon("cash") + ' Recent activity</h2><div class="tx-list">' + tx.map(txRow).join("") + '</div></section>'
+          : '') +
+      '</div>';
   }
 
+  function txRow(t) {
+    return '<div class="tx-row"><div class="tx-main"><b>' + esc(t.label) + '</b><small>' + timeAgo(t.createdAt) + '</small></div><span class="tx-amt ' + (t.amount >= 0 ? "in" : "out") + '">' + (t.amount >= 0 ? "+" : "\u2212") + money(Math.abs(t.amount), t.currency) + '</span></div>';
+  }
+
+  // ---------------------------------------------------------------- Tasks
   function taskCard(task) {
+    var thumb = task.image
+      ? '<img class="thumb" src="' + task.image + '" alt="">'
+      : '<span class="thumb-letter">' + esc((task.title || "T").slice(0, 1).toUpperCase()) + '</span>';
+    var left = Math.max(0, (task.slotsTotal || 0) - (task.slotsFilled || 0));
     return '' +
-      '<button class="task-card panel" data-action="open-task" data-id="' + task.id + '">' +
-        (task.image ? '<img class="task-thumb" src="' + task.image + '" alt="">' : '') +
-        '<div class="task-main">' +
-          '<div class="task-title">' + esc(task.title) + '</div>' +
-          '<div class="task-meta"><span class="reward-chip">' + esc(task.rewardLabel) + '</span>' + statusPill(task.status) + '</div>' +
+      '<button class="card-btn panel" data-action="open-task" data-id="' + task.id + '">' +
+        thumb +
+        '<div class="card-main">' +
+          '<div class="card-title">' + esc(task.title) + '</div>' +
+          (task.description ? '<div class="card-desc">' + esc(task.description) + '</div>' : '') +
+          '<div class="card-meta">' +
+            '<span class="chip">' + esc(task.rewardLabel) + '</span>' +
+            taskPill(task.status) +
+            (task.isOwn ? '<span class="pill pill-muted">Your task</span>' : '') +
+            '<span class="pill pill-muted">' + left + ' slots left</span>' +
+          '</div>' +
+          '<div class="bar"><i style="width:' + pct(task.slotsFilled, task.slotsTotal) + '%"></i></div>' +
         '</div>' +
-        '<span class="task-arrow">' + icon("arrowRight") + '</span>' +
+        '<span class="card-arrow">' + icon("arrowRight") + '</span>' +
       '</button>';
   }
 
-  function tasksView(d) {
-    var list = d.tasks || [];
-    var head = '' +
-      '<div class="page-head">' +
-        '<div><h1>Tasks</h1><p>' + (d.rulesAccepted ? "Complete a task and send your screenshot." : "Agree to the rules to start earning.") + '</p></div>' +
-        (d.rulesAccepted ? '' : '<button class="btn btn-gold btn-sm" data-action="open-rules">' + icon("shield") + ' Rules</button>') +
+  function myTaskCard(t) {
+    var note = t.reviewStatus === "rejected" && t.reviewNote
+      ? '<div class="hint" style="margin:6px 0 0">Reason: ' + esc(t.reviewNote) + '</div>'
+      : '';
+    return '' +
+      '<div class="panel" style="margin-bottom:0">' +
+        '<div class="card-title" style="font-size:14px">' + esc(t.title) + '</div>' +
+        '<div class="card-meta" style="margin-top:6px">' +
+          '<span class="chip">' + esc(t.rewardLabel) + ' each</span>' +
+          reviewPill(t) +
+        '</div>' +
+        '<div class="bar"><i style="width:' + pct(t.slotsFilled, t.slotsTotal) + '%"></i></div>' +
+        '<div class="info-rows" style="margin-top:8px">' +
+          '<div><span>Completed</span><b>' + t.slotsFilled + ' / ' + t.slotsTotal + '</b></div>' +
+          '<div><span>Reward pool</span><b>' + esc(money(t.pool, "NGN")) + '</b></div>' +
+          '<div><span>Platform fee</span><b>' + esc(money(t.fee, "NGN")) + '</b></div>' +
+          '<div><span>Paid</span><b>' + esc(money(t.total, "NGN")) + '</b></div>' +
+        '</div>' +
+        note +
       '</div>';
-    var body = list.length
-      ? '<div class="task-list">' + list.map(taskCard).join("") + '</div>'
-      : '<div class="empty panel"><div class="empty-medal">' + icon("tasks") + '</div><b>No open task yet</b><p>New tasks appear here when the admin adds them. Come back later.</p></div>';
-    return head + body +
-      '<p class="fineprint">' + icon("shield") + '<span>The admin reviews every screenshot. Payment is sent after acceptance.</span></p>';
   }
 
+  function tasksView(d) {
+    var seg = '<div class="seg">' +
+      '<button class="seg-btn' + (state.tasksSeg === "earn" ? " active" : "") + '" data-action="tasks-seg" data-seg="earn">' + icon("tasks") + ' Earn</button>' +
+      '<button class="seg-btn' + (state.tasksSeg === "my" ? " active" : "") + '" data-action="tasks-seg" data-seg="my">' + icon("plus") + ' My tasks</button>' +
+      '</div>';
+    var head = '<div class="page-head"><div><h1>Tasks</h1><p>' + (state.tasksSeg === "earn" ? "Complete a task and send your screenshot." : "Post your own task or track the ones you posted.") + '</p></div></div>' + seg;
+    if (state.tasksSeg === "my") {
+      var mine = d.myTasks || [];
+      return '<div class="view">' + head +
+        '<section class="panel">' +
+          '<h2 class="panel-title">' + icon("plus") + ' Post your own task</h2>' +
+          '<p class="muted" style="margin-bottom:10px">Set the task, the slots and the reward. Other users do it and earn. Your reward budget is held until the task ends and the admin reviews it first.</p>' +
+          '<div class="breakdown" style="margin-bottom:10px">' +
+            '<div><span>Minimum slots</span><b>' + d.taskPolicy.minSlots + '</b></div>' +
+            '<div><span>Reward for each completed task</span><b>' + money(d.taskPolicy.minReward, "NGN") + ' – ' + money(d.taskPolicy.maxReward, "NGN") + '</b></div>' +
+            '<div><span>Minimum task budget</span><b>' + money(d.taskPolicy.minPool, "NGN") + '</b></div>' +
+            '<div><span>Platform fee</span><b>' + Math.round(d.taskPolicy.feeRate * 100) + '% of the reward pool</b></div>' +
+          '</div>' +
+          '<button class="btn btn-primary btn-wide" data-action="open-post">' + icon("plus") + ' Post a task</button>' +
+        '</section>' +
+        (mine.length
+          ? '<div class="list">' + mine.map(myTaskCard).join("") + '</div>'
+          : '<div class="empty panel"><div class="empty-ico">' + icon("tasks") + '</div><b>No task posted yet</b><p>Post a task and other users can do it and earn.</p></div>') +
+        '<p class="fineprint">' + icon("info") + '<span>The admin reviews every new task before it goes live. If it is rejected, all your money goes back to your wallet.</span></p>' +
+      '</div>';
+    }
+    if (!d.rulesAccepted) {
+      return '<div class="view">' + head +
+        '<section class="panel">' +
+          '<h2 class="panel-title">' + icon("shield") + ' Task rules</h2>' +
+          '<p class="muted" style="margin-bottom:12px">Read the rules and agree to them before you start any task.</p>' +
+          '<button class="btn btn-primary btn-wide" data-action="open-rules">' + icon("shield") + ' Read and agree to the rules</button>' +
+        '</section>' +
+      '</div>';
+    }
+    var list = d.tasks || [];
+    return '<div class="view">' + head +
+      (list.length
+        ? '<div class="list">' + list.map(taskCard).join("") + '</div>'
+        : '<div class="empty panel"><div class="empty-ico">' + icon("tasks") + '</div><b>No open task yet</b><p>New tasks appear here when the admin or a user posts one. Come back later.</p></div>') +
+      '<p class="fineprint">' + icon("shield") + '<span>The admin reviews every screenshot. The reward goes to your wallet after acceptance.</span></p>' +
+    '</div>';
+  }
+
+  // ---------------------------------------------------------------- Store
+  function storeView(d) {
+    var s = d.store;
+    var seg = '<div class="seg">' +
+      '<button class="seg-btn' + (state.storeSeg === "shop" ? " active" : "") + '" data-action="store-seg" data-seg="shop">' + icon("store") + ' Shop</button>' +
+      '<button class="seg-btn' + (state.storeSeg === "sell" ? " active" : "") + '" data-action="store-seg" data-seg="sell">' + icon("plus") + ' Sell</button>' +
+      '</div>';
+    var head = '<div class="page-head"><div><h1>Store</h1><p>' + (state.storeSeg === "shop" ? "Buy digital items with your balance." : "Sell digital items and earn 90% of every sale.") + '</p></div></div>' + seg;
+    var w = d.wallet;
+    if (state.storeSeg === "shop") {
+      var purchases = s.purchases || [];
+      var items = s.items || [];
+      var purchaseHtml = purchases.length
+        ? '<section class="panel"><h2 class="panel-title">' + icon("check") + ' My purchases</h2>' +
+            purchases.map(function (p) {
+              return '<div style="margin-bottom:12px">' +
+                '<div class="card-title" style="font-size:13.5px">' + esc(p.itemTitle) + '</div>' +
+                '<div class="card-meta" style="margin:4px 0 8px"><span class="pill pill-muted">' + esc(p.category) + '</span><span class="pill pill-ok">Owned</span><span class="pill pill-muted">' + esc(p.priceLabel) + '</span></div>' +
+                '<div class="content-box">' + esc(p.content) + '</div>' +
+                '<button class="btn btn-ghost btn-sm" data-action="copy-text" data-text="' + esc(p.content) + '">' + icon("copy") + ' Copy content</button>' +
+              '</div>';
+            }).join("") +
+          '</section>'
+        : '';
+      var itemHtml = items.length
+        ? '<div class="list">' + items.map(function (it) {
+            var thumb = it.image
+              ? '<img class="thumb" src="' + it.image + '" alt="">'
+              : '<span class="thumb-letter store">' + esc((it.title || "S").slice(0, 1).toUpperCase()) + '</span>';
+            return '<div class="card-btn panel" style="cursor:default">' +
+              thumb +
+              '<div class="card-main">' +
+                '<div class="card-title">' + esc(it.title) + '</div>' +
+                '<div class="card-desc">' + esc(it.description) + '</div>' +
+                '<div class="card-meta">' +
+                  '<span class="chip">' + esc(it.priceLabel) + '</span>' +
+                  '<span class="pill pill-info">' + esc(it.category) + '</span>' +
+                  (it.mine ? '<span class="pill pill-muted">Your item</span>' : '') +
+                  (it.owned ? '<span class="pill pill-ok">Owned</span>' : '') +
+                '</div>' +
+              '</div>' +
+              (it.mine || it.owned
+                ? ''
+                : '<button class="btn btn-primary btn-sm" data-action="buy-item" data-id="' + it.id + '">Buy</button>') +
+            '</div>';
+          }).join("") + '</div>'
+        : '<div class="empty panel"><div class="empty-ico">' + icon("store") + '</div><b>No item for sale yet</b><p>New digital items appear here when the admin approves them.</p></div>';
+      return '<div class="view">' + head +
+        '<div class="wallet-grid">' +
+          '<div class="wallet-card panel"><span class="eyebrow">Your balance</span><span class="wallet-amt">' + money(w.available.NGN, "NGN") + '</span><small>Pay from your wallet balance</small></div>' +
+          '<div class="wallet-card panel"><span class="eyebrow">Platform fee</span><span class="wallet-amt">10%</span><small>5% commission + 5% transaction</small></div>' +
+        '</div>' +
+        purchaseHtml +
+        '<div class="eyebrow" style="margin:4px 2px 8px">Digital items for sale</div>' +
+        itemHtml +
+        '<p class="fineprint">' + icon("shield") + '<span>Only digital items are allowed. The admin reviews each item before it is sold. Content is shown after you buy.</span></p>' +
+      '</div>';
+    }
+    // Sell tab
+    var sellerHtml;
+    if (!s.canSell) {
+      sellerHtml = '<section class="panel">' +
+        '<h2 class="panel-title">' + icon("store") + ' Become a store seller</h2>' +
+        '<p class="muted" style="margin-bottom:10px">Verified sellers can post digital items. Verified users pay a one-time fee of <b>' + esc(money(s.sellerFee, "NGN")) + '</b> for life.</p>' +
+        '<div class="breakdown" style="margin-bottom:10px">' +
+          '<div><span>Seller fee (lifetime)</span><b>' + esc(money(s.sellerFee, "NGN")) + '</b></div>' +
+          '<div><span>Platform commission on each sale</span><b>' + Math.round(s.commissionRate * 100) + '%</b></div>' +
+          '<div><span>Transaction fee on each sale</span><b>' + Math.round(s.txFeeRate * 100) + '%</b></div>' +
+          '<div class="total"><span>You keep from each sale</span><b>90%</b></div>' +
+        '</div>' +
+        '<p class="hint">Your balance: ' + esc(money(w.available.NGN, "NGN")) + '. Top up first if your balance is less than the fee.</p>' +
+        '<button class="btn btn-primary btn-wide" data-action="become-seller"' + (state.preview ? ' disabled' : '') + '>' + icon("check") + ' Pay ' + esc(money(s.sellerFee, "NGN")) + ' and start selling</button>' +
+      '</section>';
+    } else {
+      sellerHtml = '<section class="panel">' +
+        '<h2 class="panel-title">' + icon("plus") + ' Post a digital item</h2>' +
+        '<p class="muted" style="margin-bottom:10px">Items go to the admin for review first. You get 90% of each sale. The platform takes 5% commission and 5% transaction fee.</p>' +
+        '<button class="btn btn-primary btn-wide" data-action="open-item">' + icon("plus") + ' Post an item</button>' +
+      '</section>';
+    }
+    var mine = (s.myItems || []).length
+      ? '<div class="eyebrow" style="margin:4px 2px 8px">My items</div><div class="list">' + s.myItems.map(function (it) {
+          return '<div class="panel" style="margin-bottom:0">' +
+            '<div class="card-title" style="font-size:14px">' + esc(it.title) + '</div>' +
+            '<div class="card-meta" style="margin-top:6px"><span class="chip">' + esc(it.priceLabel) + '</span><span class="pill pill-info">' + esc(it.category) + '</span>' + itemPill(it.status) + '<span class="pill pill-muted">' + it.salesCount + ' sold</span></div>' +
+            (it.reviewNote ? '<div class="hint" style="margin:8px 0 0">Reason: ' + esc(it.reviewNote) + '</div>' : '') +
+            (it.status === "pending" || it.status === "active"
+              ? '<button class="btn btn-danger btn-sm" style="margin-top:9px" data-action="remove-item" data-id="' + it.id + '">' + icon("trash") + ' Remove</button>'
+              : '') +
+          '</div>';
+        }).join("") + '</div>'
+      : '';
+    return '<div class="view">' + head + sellerHtml + mine +
+      '<p class="fineprint">' + icon("info") + '<span>Only digital items: methods, tips, hacks, premium accounts, premium cookies, tools and guides. Physical goods are not allowed.</span></p>' +
+    '</div>';
+  }
+
+  // ---------------------------------------------------------------- Refer
   function referView(d) {
     var link = d.referralLink;
     return '' +
-      '<div class="page-head"><div><h1>Refer</h1><p>Invite friends to Task &amp; Gmail Bot.</p></div></div>' +
-      '<section class="panel refer-panel">' +
-        '<div class="refer-medal">' + icon("refer") + '</div>' +
-        '<div class="refer-count"><span class="big">' + (d.referrals || 0) + '</span><span>friends joined</span></div>' +
-        '<p class="muted">Share your link. When a friend starts the bot with your link, they count as your invite.</p>' +
-        (link
-          ? '<div class="ref-box"><code id="refLink">' + esc(link) + '</code></div>' +
-            '<div class="row-2">' +
-              '<button class="btn btn-gold" data-action="copy-ref">' + icon("copy") + ' Copy link</button>' +
-              '<button class="btn btn-ghost" data-action="share-ref">' + icon("share") + ' Share</button>' +
-            '</div>'
-          : '<p class="muted">Your link appears when the bot runs on its hosted link.</p>') +
-      '</section>' +
-      '<section class="panel how">' +
-        '<h2 class="panel-title">' + icon("info") + ' How referrals work</h2>' +
-        '<ol class="steps">' +
-          '<li><span class="step-num">1</span><div><b>Share your link</b><span>Send your link to friends on Telegram.</span></div></li>' +
-          '<li><span class="step-num">2</span><div><b>They join</b><span>Your friend opens the link and starts the bot.</span></div></li>' +
-          '<li><span class="step-num">3</span><div><b>You see them here</b><span>Every friend who joins with your link is counted.</span></div></li>' +
-        '</ol>' +
-      '</section>';
+      '<div class="view">' +
+        '<div class="page-head"><div><h1>Refer</h1><p>Invite friends to Task &amp; Gmail Bot.</p></div></div>' +
+        '<section class="panel refer-head">' +
+          '<div class="refer-medal">' + icon("refer") + '</div>' +
+          '<div class="refer-count"><span class="big">' + (d.referrals || 0) + '</span><span>friends joined</span></div>' +
+          '<p class="muted">Share your link. When a friend starts the bot with your link, they count as your invite.</p>' +
+          (link
+            ? '<div class="ref-box"><code id="refLink">' + esc(link) + '</code></div>' +
+              '<div class="row-2">' +
+                '<button class="btn btn-primary" data-action="copy-ref">' + icon("copy") + ' Copy link</button>' +
+                '<button class="btn btn-ghost" data-action="share-ref">' + icon("share") + ' Share</button>' +
+              '</div>'
+            : '<p class="muted">Your link appears when the bot runs on its hosted link.</p>') +
+        '</section>' +
+        '<section class="panel">' +
+          '<h2 class="panel-title">' + icon("info") + ' How referrals work</h2>' +
+          '<ol class="steps">' +
+            '<li><span class="step-num">1</span><div><b>Share your link</b><span>Send your link to friends on Telegram.</span></div></li>' +
+            '<li><span class="step-num">2</span><div><b>They join</b><span>Your friend opens the link and starts the bot.</span></div></li>' +
+            '<li><span class="step-num">3</span><div><b>You see them here</b><span>Every friend who joins with your link is counted.</span></div></li>' +
+          '</ol>' +
+        '</section>' +
+      '</div>';
   }
 
-  function segButton(method, iconName, label, active) {
-    return '<button type="button" class="seg-btn' + (active ? " active" : "") + '" data-action="payout-method" data-method="' + method + '">' + icon(iconName) + '<span>' + label + '</span></button>';
+  // ---------------------------------------------------------------- Wallet
+  function payoutSegButton(method, label, inner, active) {
+    return '<button type="button" class="seg-btn' + (active ? " active" : "") + '" data-action="payout-method" data-method="' + method + '">' + inner + '<span>' + label + '</span></button>';
   }
 
   function walletView(d) {
     var w = d.wallet;
+    var ps = d.payoutSettings;
     var f = state.payoutForm;
     var fields;
     if (f.method === "bank") {
       fields = '' +
-        '<label class="field"><span>Bank name</span><input name="bankName" value="' + esc(f.bankName) + '" placeholder="Opay, GTBank, Kuda" maxlength="60"></label>' +
-        '<label class="field"><span>Account number</span><input name="accountNumber" inputmode="numeric" value="' + esc(f.accountNumber) + '" placeholder="10-digit NUBAN" maxlength="12"></label>' +
-        '<label class="field"><span>Account name</span><input name="accountName" value="' + esc(f.accountName) + '" placeholder="Full name on the account" maxlength="80"></label>';
+        '<label class="field"><span>Bank name</span><input name="bankName" data-payout="bankName" value="' + esc(f.bankName) + '" placeholder="Opay, GTBank, Kuda" maxlength="60"></label>' +
+        '<label class="field"><span>Account number</span><input name="accountNumber" data-payout="accountNumber" inputmode="numeric" value="' + esc(f.accountNumber) + '" placeholder="10-digit NUBAN" maxlength="12"></label>' +
+        '<label class="field"><span>Account name</span><input name="accountName" data-payout="accountName" value="' + esc(f.accountName) + '" placeholder="Full name on the account" maxlength="80"></label>';
     } else if (f.method === "minipay") {
       fields = '' +
-        '<label class="field"><span>MiniPay wallet address</span><input name="walletAddress" value="' + esc(f.walletAddress) + '" placeholder="0x..." maxlength="42" spellcheck="false" autocapitalize="off"></label>' +
+        '<label class="field"><span>MiniPay wallet address</span><input name="walletAddress" data-payout="walletAddress" value="' + esc(f.walletAddress) + '" placeholder="0x..." maxlength="42" spellcheck="false" autocapitalize="off"></label>' +
         '<p class="hint">MiniPay pays in USD. The address starts with 0x and has 42 characters.</p>';
     } else {
       fields = '' +
-        '<label class="field"><span>USDT TRC20 address</span><input name="walletAddress" value="' + esc(f.walletAddress) + '" placeholder="T..." maxlength="34" spellcheck="false" autocapitalize="off"></label>' +
+        '<label class="field"><span>USDT TRC20 address</span><input name="walletAddress" data-payout="walletAddress" value="' + esc(f.walletAddress) + '" placeholder="T..." maxlength="34" spellcheck="false" autocapitalize="off"></label>' +
         '<p class="hint">Use the TRC20 network only. The address starts with T and has 34 characters.</p>';
     }
+    var tx = d.walletTx || [];
+    var wds = d.withdrawals || [];
     return '' +
-      '<div class="page-head"><div><h1>Wallet &amp; Profile</h1><p>Your earnings, payout details and profile.</p></div></div>' +
-      '<section class="wallet-grid">' +
-        '<div class="wallet-card panel"><span class="eyebrow">Earned · NGN</span><span class="wallet-amt">' + money(w.approved.NGN, "NGN") + '</span><small>' + money(w.pending.NGN, "NGN") + ' pending</small></div>' +
-        '<div class="wallet-card panel"><span class="eyebrow">Earned · USD</span><span class="wallet-amt">' + money(w.approved.USD, "USD") + '</span><small>' + money(w.pending.USD, "USD") + ' pending</small></div>' +
-      '</section>' +
-      '<section class="panel payout-panel">' +
-        '<h2 class="panel-title">' + icon("bank") + ' Payout details</h2>' +
-        '<p class="muted">' + (d.payout ? "Current: " + esc(d.payout.label) : "Add your payout details before you submit a task.") + '</p>' +
-        '<div class="seg">' +
-          segButton("bank", "bank", "Nigeria bank", f.method === "bank") +
-          segButton("minipay", "wallet", "MiniPay", f.method === "minipay") +
-          segButton("usdt", "coin", "USDT TRC20", f.method === "usdt") +
+      '<div class="view">' +
+        '<div class="page-head"><div><h1>Wallet</h1><p>Earnings, top-up, withdrawals and payout details.</p></div></div>' +
+        '<section class="wallet-grid">' +
+          '<div class="wallet-card panel"><span class="eyebrow">Available · NGN</span><span class="wallet-amt">' + money(w.available.NGN, "NGN") + '</span><small>' + money(w.pending.NGN, "NGN") + ' pending review</small></div>' +
+          '<div class="wallet-card panel"><span class="eyebrow">Available · USD</span><span class="wallet-amt">' + money(w.available.USD, "USD") + '</span><small>' + money(w.pending.USD, "USD") + ' pending review</small></div>' +
+        '</section>' +
+        '<section class="panel day-card">' +
+          '<span class="day-ico">' + icon("clock") + '</span>' +
+          '<span class="day-main"><b>' + (ps.isPayoutDay ? "Payout day is open today" : "Withdrawals open " + ps.nextDay + (ps.nextInDays === 0 ? "" : " (in " + ps.nextInDays + " day" + (ps.nextInDays === 1 ? "" : "s") + ")")) + '</b><small>Friday and Monday only (Nigeria time) · ' + money(ps.min, "NGN") + ' – ' + money(ps.max, "NGN") + '</small></span>' +
+          '<span class="badge ' + (ps.isPayoutDay ? "badge-ok" : "badge-warn") + '">' + (ps.isPayoutDay ? "Open" : "Closed") + '</span>' +
+        '</section>' +
+        '<div class="row-2" style="margin-bottom:12px">' +
+          '<button class="btn btn-primary" data-action="open-topup">' + imgIcon(BRAND.paystack) + ' Top up</button>' +
+          '<button class="btn btn-ghost" data-action="open-withdraw">' + icon("cash") + ' Withdraw</button>' +
         '</div>' +
-        '<form id="payoutForm" autocomplete="off">' +
-          fields +
-          '<p class="form-error" id="payoutError">' + esc(state.payoutError) + '</p>' +
-          '<button class="btn btn-gold btn-wide" type="submit"' + (state.payoutBusy ? " disabled" : "") + '>' + icon("check") + (state.payoutBusy ? ' Saving…' : ' Save payout details') + '</button>' +
-        '</form>' +
-      '</section>' +
-      '<section class="panel profile-panel">' +
-        '<h2 class="panel-title">' + icon("user") + ' Profile</h2>' +
-        '<div class="profile-row">' +
-          '<div class="avatar avatar-lg">' + esc((d.user.name || "U").slice(0, 1).toUpperCase()) + '</div>' +
-          '<div><div class="profile-name">' + esc(d.user.name) + '</div><div class="muted">' + (d.user.username ? "@" + esc(d.user.username) : "No username") + '</div></div>' +
-        '</div>' +
-        '<div class="info-rows">' +
-          '<div><span>User ID</span><code>' + esc(d.user.id) + '</code></div>' +
-          '<div><span>Completed tasks</span><b>' + (w.completed || 0) + '</b></div>' +
-          '<div><span>Under review</span><b>' + (w.underReview || 0) + '</b></div>' +
-          '<div><span>Rejected</span><b>' + (w.rejected || 0) + '</b></div>' +
-          '<div><span>Invited friends</span><b>' + (d.referrals || 0) + '</b></div>' +
-        '</div>' +
-      '</section>';
+        '<section class="panel">' +
+          '<h2 class="panel-title">' + icon("bank") + ' Payout details</h2>' +
+          '<p class="muted" style="margin-bottom:10px">' + (d.payout ? "Current: " + esc(d.payout.label) : "Add payout details before you withdraw or submit a task.") + '</p>' +
+          '<div class="seg">' +
+            payoutSegButton("bank", "Bank", icon("bank"), f.method === "bank") +
+            payoutSegButton("minipay", "MiniPay", imgIcon(BRAND.minipay), f.method === "minipay") +
+            payoutSegButton("usdt", "USDT", imgIcon(BRAND.usdt, "round"), f.method === "usdt") +
+          '</div>' +
+          '<form id="payoutForm" autocomplete="off">' +
+            fields +
+            '<p class="form-error" id="payoutError">' + esc(state.payoutError) + '</p>' +
+            '<button class="btn btn-primary btn-wide" type="submit"' + (state.payoutBusy ? " disabled" : "") + '>' + icon("check") + (state.payoutBusy ? ' Saving…' : ' Save payout details') + '</button>' +
+          '</form>' +
+        '</section>' +
+        (wds.length
+          ? '<section class="panel"><h2 class="panel-title">' + icon("cash") + ' Withdrawal requests</h2><div class="tx-list">' +
+              wds.map(function (x) {
+                return '<div class="tx-row"><div class="tx-main"><b>' + esc(x.amountLabel) + '</b><small>#' + x.id + ' · ' + timeAgo(x.createdAt) + (x.adminNote ? ' · ' + esc(x.adminNote) : '') + '</small></div>' + wdPill(x.status) + '</div>';
+              }).join("") +
+            '</div></section>'
+          : '') +
+        (tx.length
+          ? '<section class="panel"><h2 class="panel-title">' + icon("cash") + ' Wallet history</h2><div class="tx-list">' + tx.map(txRow).join("") + '</div></section>'
+          : '') +
+        '<section class="panel">' +
+          '<h2 class="panel-title">' + icon("user") + ' Profile</h2>' +
+          '<div class="profile-row">' +
+            '<div class="avatar avatar-lg">' + esc((d.user.name || "U").slice(0, 1).toUpperCase()) + '</div>' +
+            '<div><div class="profile-name">' + esc(d.user.name) + '</div><div class="muted">' + (d.user.username ? "@" + esc(d.user.username) : "No username") + (d.user.isAdmin ? " · Admin" : "") + '</div></div>' +
+          '</div>' +
+          '<div class="info-rows">' +
+            '<div><span>Telegram ID (same as the bot)</span><code>' + esc(d.user.id) + '</code></div>' +
+            '<div><span>Completed tasks</span><b>' + (w.completed || 0) + '</b></div>' +
+            '<div><span>Under review</span><b>' + (w.underReview || 0) + '</b></div>' +
+            '<div><span>Rejected</span><b>' + (w.rejected || 0) + '</b></div>' +
+            '<div><span>Invited friends</span><b>' + (d.referrals || 0) + '</b></div>' +
+            '<div><span>Total earned (NGN)</span><b>' + money(w.approved.NGN, "NGN") + '</b></div>' +
+            '<div><span>Total earned (USD)</span><b>' + money(w.approved.USD, "USD") + '</b></div>' +
+          '</div>' +
+        '</section>' +
+        '<p class="fineprint">' + icon("shield") + '<span>This app and the bot use one account. Tasks, submissions, wallet and store are the same in both.</span></p>' +
+      '</div>';
   }
 
-  // ---------------------------------------------------------------- Render
+  // ---------------------------------------------------------------- Render root
   var TABS = [
     ["home", "Home", "home"],
     ["tasks", "Tasks", "tasks"],
+    ["store", "Store", "store"],
     ["refer", "Refer", "refer"],
     ["wallet", "Wallet", "wallet"]
   ];
@@ -755,7 +1169,7 @@
           '<div class="medal">' + icon("info") + '</div>' +
           '<h2>Could not open the app</h2>' +
           '<p>' + esc(state.error) + '</p>' +
-          '<button class="btn btn-gold btn-wide" data-action="retry">' + icon("check") + ' Try again</button>' +
+          '<button class="btn btn-primary btn-wide" data-action="retry">' + icon("check") + ' Try again</button>' +
         '</div></div>';
       renderSheet();
       renderModal();
@@ -763,8 +1177,29 @@
     }
 
     var d = state.data;
+    if (d.gate && d.gate.required && !d.gate.joined) {
+      root.innerHTML = topbar(d) +
+        '<div class="fatal" style="min-height:50dvh;padding:6px 0">' +
+          '<div class="panel" style="width:100%">' +
+            '<div class="medal">' + icon("lock") + '</div>' +
+            '<h2>Join our channels first</h2>' +
+            '<p>Like the bot, the app checks that you joined our channels. Join, then tap the button below.</p>' +
+            '<div class="gate-list">' +
+              (d.gate.channels || []).map(function (ch) {
+                return '<button class="btn btn-ghost btn-wide" data-action="open-link" data-url="' + esc(ch.url) + '">' + icon("link") + ' Join ' + esc(ch.label) + '</button>';
+              }).join("") +
+            '</div>' +
+            '<button class="btn btn-primary btn-wide" data-action="retry">' + icon("check") + ' I joined — check again</button>' +
+          '</div>' +
+        '</div>';
+      renderSheet();
+      renderModal();
+      return;
+    }
+
     var body;
     if (state.tab === "tasks") body = tasksView(d);
+    else if (state.tab === "store") body = storeView(d);
     else if (state.tab === "refer") body = referView(d);
     else if (state.tab === "wallet") body = walletView(d);
     else body = homeView(d);
@@ -773,86 +1208,283 @@
       return '<button class="dock-btn' + (state.tab === tab[0] ? " active" : "") + '" data-tab="' + tab[0] + '">' + icon(tab[2]) + '<span>' + tab[1] + '</span></button>';
     }).join("");
 
-    root.innerHTML = '' +
-      '<header class="topbar">' +
-        '<div class="brand">' +
-          '<div class="brand-badge">T&amp;G</div>' +
-          '<div><div class="brand-name">Task &amp; Gmail</div><div class="brand-sub">Earning Arena</div></div>' +
-        '</div>' +
-        '<div class="user-chip">' +
-          '<div class="avatar">' + esc((d.user.name || "U").slice(0, 1).toUpperCase()) + '</div>' +
-          '<div class="user-meta"><span>' + esc(d.user.name) + '</span><span>' + (d.user.username ? "@" + esc(d.user.username) : "Player") + '</span></div>' +
-        '</div>' +
-      '</header>' +
+    root.innerHTML = topbar(d) +
       (state.preview ? '<div class="preview-banner">' + icon("info") + '<span>Preview mode. Open the bot in Telegram to earn.</span></div>' : '') +
-      '<main class="view">' + body + '</main>' +
+      body +
       '<nav class="dock">' + dock + '</nav>';
 
     renderSheet();
     renderModal();
   }
 
-  function statusBanner(task) {
+  // ---------------------------------------------------------------- Sheet
+  function taskStatusBanner(task) {
+    if (task.isOwn) {
+      return '<div class="status-banner status-info">' + icon("info") + '<span>This is your task. Other users do it and earn. You cannot submit your own task.</span></div>';
+    }
     if (task.status === "pending") {
-      return '<div class="status-banner status-pending">' + icon("clock") + '<span>Your screenshot is under review. You will get a message when the admin decides.</span></div>';
+      return '<div class="status-banner status-warn">' + icon("clock") + '<span>Your screenshot is under review. You will get a message when the admin decides.</span></div>';
     }
     if (task.status === "approved") {
-      return '<div class="status-banner status-done">' + icon("check") + '<span>Accepted. Your reward is ' + esc(task.rewardLabel) + '. Payment goes to your payout details.</span></div>';
+      return '<div class="status-banner status-ok">' + icon("check") + '<span>Accepted. ' + esc(task.rewardLabel) + ' was added to your wallet.</span></div>';
     }
     if (task.status === "rejected") {
-      return '<div class="status-banner status-rejected">' + icon("close") + '<span>Your last submission was rejected' + (task.reviewNote ? ": " + esc(task.reviewNote) : ". You can try again with a clear screenshot.") + '</span></div>';
+      return '<div class="status-banner status-bad">' + icon("close") + '<span>Your last submission was rejected' + (task.reviewNote ? ": " + esc(task.reviewNote) : ". You can try again with a clear screenshot.") + '</span></div>';
     }
     return "";
   }
 
-  function renderSheet() {
-    var wrap = document.getElementById("sheet");
-    var task = null;
-    if (state.data && state.sheetTask != null) {
-      for (var i = 0; i < state.data.tasks.length; i++) {
-        if (state.data.tasks[i].id === state.sheetTask) { task = state.data.tasks[i]; break; }
-      }
-    }
-    if (!task) {
-      wrap.hidden = true;
-      wrap.classList.remove("open");
-      wrap.innerHTML = "";
-      return;
-    }
-    var canSubmit = task.status !== "pending" && task.status !== "approved";
+  function renderTaskSheet() {
+    var task = state.sheetTask;
+    if (!task) return "";
+    var left = Math.max(0, (task.slotsTotal || 0) - (task.slotsFilled || 0));
+    var full = left <= 0;
+    var canSubmit = !task.isOwn && !full && task.status !== "pending" && task.status !== "approved";
     var uploadBox = state.sheetPreview
       ? '<img src="' + state.sheetPreview + '" alt="Screenshot preview">'
-      : '<span class="upload-icon">' + icon("upload") + '</span><span><b>Choose a screenshot</b><small>JPG or PNG. The image is sent to the admin.</small></span>';
-    wrap.hidden = false;
-    wrap.innerHTML = '' +
+      : '<span class="upload-icon">' + icon("upload") + '</span><span><b>Choose a screenshot</b><small>JPG or PNG. The image goes to the admin.</small></span>';
+    return '' +
       '<div class="sheet-backdrop" data-action="close-sheet"></div>' +
       '<div class="sheet" role="dialog" aria-modal="true">' +
         '<div class="sheet-grip"></div>' +
         '<div class="sheet-head">' +
-          '<div><h2>' + esc(task.title) + '</h2><span class="reward-chip">' + esc(task.rewardLabel) + '</span></div>' +
+          '<div><h2>' + esc(task.title) + '</h2><span class="chip">' + esc(task.rewardLabel) + '</span> <span class="pill pill-muted">' + left + ' / ' + task.slotsTotal + ' slots left</span></div>' +
           '<button class="icon-btn" data-action="close-sheet" aria-label="Close">' + icon("close") + '</button>' +
         '</div>' +
-        (task.image ? '<img class="sheet-img" src="' + task.image + '" alt="">' : '') +
+        (task.image ? '<img class="sheet-img" src="' + task.image + '" alt="Example screenshot">' : '') +
+        (task.description ? '<div class="sheet-block"><h3>About this task</h3><p class="instructions">' + esc(task.description) + '</p></div>' : '') +
         '<div class="sheet-block">' +
           '<h3>Instructions</h3>' +
           '<p class="instructions">' + esc(task.instructions) + '</p>' +
-          (task.link ? '<button class="btn btn-gold btn-wide" data-action="open-link" data-url="' + esc(task.link) + '">' + icon("link") + ' DO TASK</button>' : '') +
+          (task.proof ? '<h3>Required proof</h3><p class="instructions">' + esc(task.proof) + '</p>' : '') +
+          (task.link ? '<button class="btn btn-primary btn-wide" data-action="open-link" data-url="' + esc(task.link) + '">' + icon("link") + ' DO TASK</button>' : '') +
         '</div>' +
-        statusBanner(task) +
+        taskStatusBanner(task) +
+        (full && !task.isOwn && task.status !== "approved" ? '<div class="status-banner status-warn">' + icon("alert") + '<span>All slots for this task are filled.</span></div>' : '') +
         (canSubmit
           ? '<div class="sheet-block">' +
               '<h3>Send your screenshot</h3>' +
               '<input type="file" id="proofInput" accept="image/*" hidden>' +
               '<label class="upload" for="proofInput">' + uploadBox + '</label>' +
               '<textarea id="proofNote" class="note" maxlength="300" placeholder="Short note for the admin (optional)">' + esc(state.sheetNote) + '</textarea>' +
-              '<p class="form-error" id="sheetError">' + esc(state.sheetError) + '</p>' +
-              '<button class="btn btn-gold btn-wide" data-action="submit-task"' + (state.sheetBusy ? " disabled" : "") + '>' + icon("check") + (state.sheetBusy ? ' Sending…' : ' Submit for review') + '</button>' +
+              '<p class="form-error">' + esc(state.sheetError) + '</p>' +
+              '<button class="btn btn-primary btn-wide" data-action="submit-task"' + (state.sheetBusy ? " disabled" : "") + '>' + icon("check") + (state.sheetBusy ? ' Sending…' : ' Submit for review') + '</button>' +
             '</div>'
           : "") +
       '</div>';
-    requestAnimationFrame(function () { wrap.classList.add("open"); });
   }
 
+  var POST_STEPS = 9;
+  function postSheet() {
+    var p = state.post;
+    var d = state.data;
+    var pol = d.taskPolicy;
+    var step = p.step;
+    var dots = "";
+    for (var i = 0; i < POST_STEPS; i++) dots += '<i class="' + (i <= step ? "on" : "") + '"></i>';
+    var body = "";
+    var nav = "";
+    var nextLabel = step === POST_STEPS - 1 ? "Send for review" : "Next";
+    if (step === 0) {
+      body = '<label class="field"><span>Task name</span><input id="postTitle" data-post="title" value="' + esc(p.title) + '" maxlength="80" placeholder="e.g. Follow my channel"></label><p class="hint">2 to 80 letters. Keep it short and clear.</p>';
+    } else if (step === 1) {
+      body = '<label class="field"><span>Task description</span><textarea id="postDescription" data-post="description" maxlength="300" rows="3" placeholder="Tell the user what this task is about.">' + esc(p.description) + '</textarea></label><p class="hint">One or two lines (5 to 300 letters).</p>';
+    } else if (step === 2) {
+      body = '<input type="file" id="postImage" accept="image/*" hidden>' +
+        '<label class="upload" for="postImage">' +
+          (p.preview ? '<img src="' + p.preview + '" alt="Example screenshot">' : '<span class="upload-icon">' + icon("upload") + '</span><span><b>Choose an example screenshot</b><small>Show the user what a finished task looks like. Optional.</small></span>') +
+        '</label>' +
+        '<p class="hint">JPG or PNG. It helps users know what proof to send.</p>';
+      nav += '<button class="btn btn-ghost" type="button" data-action="post-skip">Skip</button>';
+    } else if (step === 3) {
+      body = '<label class="field"><span>Task instructions</span><textarea id="postInstructions" data-post="instructions" maxlength="500" rows="4" placeholder="Explain each step in simple words.">' + esc(p.instructions) + '</textarea></label><p class="hint">5 to 500 letters, up to 20 lines.</p>';
+    } else if (step === 4) {
+      body = '<label class="field"><span>Slots</span><input id="postSlots" data-post="slots" inputmode="numeric" value="' + esc(p.slots) + '" placeholder="' + pol.minSlots + '"></label><p class="hint">How many users can complete this task. Minimum ' + pol.minSlots + ', maximum ' + pol.maxSlots + '.</p>';
+    } else if (step === 5) {
+      body = '<label class="field"><span>Reward for each completed task (NGN)</span><input id="postReward" data-post="reward" inputmode="numeric" value="' + esc(p.reward) + '" placeholder="' + pol.minReward + '"></label><p class="hint">From ' + money(pol.minReward, "NGN") + ' to ' + money(pol.maxReward, "NGN") + ' for each accepted task.</p>';
+    } else if (step === 6) {
+      body = '<label class="field"><span>Required submission proof</span><textarea id="postProof" data-post="proof" maxlength="300" rows="3" placeholder="e.g. Screenshot the profile page and show your balance and username.">' + esc(p.proof) + '</textarea></label><p class="hint">Tell the user exactly what to screenshot and send. 5 to 300 letters.</p>';
+    } else if (step === 7) {
+      body = '<label class="field"><span>Task link (optional)</span><input id="postLink" data-post="link" value="' + esc(p.link) + '" placeholder="https://..." spellcheck="false" autocapitalize="off"></label><p class="hint">Shown as a DO TASK button. Leave empty if the task needs no link.</p>';
+      nav += '<button class="btn btn-ghost" type="button" data-action="post-skip">Skip</button>';
+    } else {
+      var slots = Number(p.slots) || 0;
+      var reward = Number(p.reward) || 0;
+      var pool = slots * reward;
+      var fee = Math.round(pool * pol.feeRate * 100) / 100;
+      var total = Math.round((pool + fee) * 100) / 100;
+      var balance = d.wallet.available.NGN;
+      var enough = balance + 0.0001 >= total;
+      body = '<div class="breakdown">' +
+          '<div><span>Slots</span><b>' + slots + '</b></div>' +
+          '<div><span>Reward for each completed task</span><b>' + money(reward, "NGN") + '</b></div>' +
+          '<div><span>Reward pool (' + slots + ' × ' + money(reward, "NGN") + ')</span><b>' + money(pool, "NGN") + '</b></div>' +
+          '<div><span>Platform fee (' + Math.round(pol.feeRate * 100) + '%)</span><b>' + money(fee, "NGN") + '</b></div>' +
+          '<div class="total"><span>Total to pay now</span><b>' + money(total, "NGN") + '</b></div>' +
+        '</div>' +
+        '<div class="info-rows" style="margin-bottom:10px">' +
+          '<div><span>Your balance</span><b>' + money(balance, "NGN") + '</b></div>' +
+          '<div><span>Task</span><b>' + esc(p.title) + '</b></div>' +
+          '<div><span>Proof</span><b>' + esc(shortText(p.proof, 48)) + '</b></div>' +
+        '</div>' +
+        (enough
+          ? '<p class="hint">The reward budget and the fee are taken from your wallet now. If the admin rejects the task, all of it goes back to you.</p>'
+          : '<div class="status-banner status-warn">' + icon("alert") + '<span>Your balance is less than the total. The admin can approve it after you top up? No — top up first, then post the task.</span></div>' +
+            '<button class="btn btn-primary btn-wide" style="margin-bottom:8px" data-action="open-topup" type="button">' + imgIcon(BRAND.paystack) + ' Top up wallet</button>');
+      nextLabel = "Send for review";
+    }
+    return '' +
+      '<div class="sheet-backdrop" data-action="close-sheet"></div>' +
+      '<div class="sheet" role="dialog" aria-modal="true">' +
+        '<div class="sheet-grip"></div>' +
+        '<div class="sheet-head">' +
+          '<div><span class="wiz-step">Step ' + (step + 1) + ' of ' + POST_STEPS + '</span><h2>' + (step === 0 ? "Name your task" : step === 1 ? "Describe the task" : step === 2 ? "Example screenshot" : step === 3 ? "Task instructions" : step === 4 ? "Task slots" : step === 5 ? "Reward for each task" : step === 6 ? "Required proof" : step === 7 ? "Task link" : "Check and pay") + '</h2></div>' +
+          '<button class="icon-btn" data-action="close-sheet" aria-label="Close">' + icon("close") + '</button>' +
+        '</div>' +
+        '<div class="wiz-dots">' + dots + '</div>' +
+        body +
+        '<p class="form-error">' + esc(p.error) + '</p>' +
+        '<div class="wiz-nav">' +
+          (step > 0 ? '<button class="btn btn-ghost" type="button" data-action="post-back">' + icon("arrowLeft") + ' Back</button>' : '') +
+          ((step === 2 || step === 7) ? '<button class="btn btn-ghost" type="button" data-action="post-skip">Skip</button>' : '') +
+          (step === POST_STEPS - 1
+            ? '<button class="btn btn-primary" type="button" data-action="post-submit"' + (p.busy ? " disabled" : "") + '>' + icon("check") + (p.busy ? ' Sending…' : nextLabel) + '</button>'
+            : '<button class="btn btn-primary" type="button" data-action="post-next">' + nextLabel + ' ' + icon("arrowRight") + '</button>') +
+        '</div>' +
+      '</div>';
+  }
+
+  function itemSheet() {
+    var f = state.itemForm;
+    var cats = state.data.store.categories || [];
+    return '' +
+      '<div class="sheet-backdrop" data-action="close-sheet"></div>' +
+      '<div class="sheet" role="dialog" aria-modal="true">' +
+        '<div class="sheet-grip"></div>' +
+        '<div class="sheet-head">' +
+          '<div><h2>Post a digital item</h2><span class="pill pill-warn">Admin review</span></div>' +
+          '<button class="icon-btn" data-action="close-sheet" aria-label="Close">' + icon("close") + '</button>' +
+        '</div>' +
+        '<label class="field"><span>Item name</span><input data-item="title" value="' + esc(f.title) + '" maxlength="80" placeholder="e.g. Premium cookies pack"></label>' +
+        '<label class="field"><span>Category</span><select data-item="category"><option value="">Choose a category</option>' +
+          cats.map(function (c) { return '<option value="' + esc(c) + '"' + (f.category === c ? " selected" : "") + '>' + esc(c) + '</option>'; }).join("") +
+        '</select></label>' +
+        '<label class="field"><span>Price (NGN)</span><input data-item="price" inputmode="numeric" value="' + esc(f.price) + '" placeholder="1500"></label>' +
+        '<label class="field"><span>Description</span><textarea data-item="description" maxlength="600" rows="3" placeholder="What is this item and who is it for?">' + esc(f.description) + '</textarea></label>' +
+        '<label class="field"><span>What the buyer gets</span><textarea data-item="content" maxlength="2000" rows="4" placeholder="The method, link, cookie string or account details. Shown only after purchase.">' + esc(f.content) + '</textarea></label>' +
+        '<input type="file" id="itemImage" accept="image/*" hidden>' +
+        '<label class="upload" for="itemImage">' +
+          (f.preview ? '<img src="' + f.preview + '" alt="Item photo">' : '<span class="upload-icon">' + icon("upload") + '</span><span><b>Add a photo (optional)</b><small>JPG or PNG. It shows on the item card.</small></span>') +
+        '</label>' +
+        '<p class="hint">Only digital items. Physical goods are rejected. You get 90% of each sale.</p>' +
+        '<p class="form-error">' + esc(f.error) + '</p>' +
+        '<button class="btn btn-primary btn-wide" type="button" data-action="submit-item"' + (f.busy ? " disabled" : "") + '>' + icon("check") + (f.busy ? ' Sending…' : ' Send item for review') + '</button>' +
+      '</div>';
+  }
+
+  function topupSheet() {
+    var d = state.data;
+    var t = state.topup;
+    var chips = [500, 1000, 2000, 5000, 10000, 20000];
+    return '' +
+      '<div class="sheet-backdrop" data-action="close-sheet"></div>' +
+      '<div class="sheet" role="dialog" aria-modal="true">' +
+        '<div class="sheet-grip"></div>' +
+        '<div class="sheet-head">' +
+          '<div><h2>Top up wallet</h2><div class="card-meta"><span class="pill pill-info">' + imgIcon(BRAND.paystack) + ' Powered by Paystack</span></div></div>' +
+          '<button class="icon-btn" data-action="close-sheet" aria-label="Close">' + icon("close") + '</button>' +
+        '</div>' +
+        (d.paystackEnabled
+          ? '<p class="wiz-hint">Add money to your wallet with card, bank transfer or USSD. The money is added after Paystack confirms the payment.</p>' +
+            '<div class="amount-chips">' +
+              chips.map(function (c) {
+                return '<button type="button" class="amount-chip' + (String(t.amount) === String(c) ? " on" : "") + '" data-action="topup-chip" data-amount="' + c + '">' + money(c, "NGN") + '</button>';
+              }).join("") +
+            '</div>' +
+            '<label class="field"><span>Amount (NGN)</span><input id="topupAmount" inputmode="numeric" value="' + esc(t.amount) + '" placeholder="Minimum 100"></label>' +
+            '<p class="form-error">' + esc(t.error) + '</p>' +
+            '<button class="btn btn-primary btn-wide" type="button" data-action="start-topup"' + (t.busy ? " disabled" : "") + '>' + imgIcon(BRAND.paystack) + (t.busy ? ' Opening Paystack…' : ' Pay with Paystack') + '</button>' +
+            (t.pendingRef
+              ? '<div class="status-banner status-warn" style="margin-top:10px">' + icon("clock") + '<span>After you pay, come back and tap check. Payment ref: <code>' + esc(t.pendingRef) + '</code></span></div>' +
+                '<button class="btn btn-ghost btn-wide" type="button" data-action="check-topup"' + (t.checking ? " disabled" : "") + '>' + icon("check") + (t.checking ? ' Checking…' : ' I have paid — check payment') + '</button>'
+              : '') +
+            '<p class="hint" style="margin-top:10px">Your balance: ' + esc(money(d.wallet.available.NGN, "NGN")) + '</p>'
+          : '<div class="status-banner status-warn">' + icon("alert") + '<span>Top-up is not set up yet. Ask the admin to add the Paystack key.</span></div>') +
+      '</div>';
+  }
+
+  function withdrawSheet() {
+    var d = state.data;
+    var w = state.withdraw;
+    var ps = d.payoutSettings;
+    var avail = d.wallet.available[w.currency] || 0;
+    var value = w.currency === "USD" ? (Number(w.amount) || 0) * ps.usdRate : (Number(w.amount) || 0);
+    return '' +
+      '<div class="sheet-backdrop" data-action="close-sheet"></div>' +
+      '<div class="sheet" role="dialog" aria-modal="true">' +
+        '<div class="sheet-grip"></div>' +
+        '<div class="sheet-head">' +
+          '<div><h2>Request a withdrawal</h2><span class="badge ' + (ps.isPayoutDay ? "badge-ok" : "badge-warn") + '">' + icon("clock") + (ps.isPayoutDay ? "Payout day is open" : "Opens " + ps.nextDay) + '</span></div>' +
+          '<button class="icon-btn" data-action="close-sheet" aria-label="Close">' + icon("close") + '</button>' +
+        '</div>' +
+        '<div class="seg">' +
+          '<button class="seg-btn' + (w.currency === "NGN" ? " active" : "") + '" type="button" data-action="wd-currency" data-cur="NGN">' + icon("bank") + ' NGN</button>' +
+          '<button class="seg-btn' + (w.currency === "USD" ? " active" : "") + '" type="button" data-action="wd-currency" data-cur="USD">' + imgIcon(BRAND.usdt, "round") + ' USD</button>' +
+        '</div>' +
+        '<p class="wiz-hint">Withdrawals are open on Friday and Monday only (Nigeria time). The admin checks and pays every request. Limits: ' + money(ps.min, "NGN") + ' to ' + money(ps.max, "NGN") + ' (USD is compared by naira value).</p>' +
+        '<label class="field"><span>Amount (' + w.currency + ')</span><input id="withdrawAmount" inputmode="decimal" value="' + esc(w.amount) + '" placeholder="' + (w.currency === "NGN" ? ps.min : Math.ceil(ps.min / ps.usdRate)) + '"></label>' +
+        '<p class="hint">Available: ' + money(avail, w.currency) + (w.currency === "USD" ? ' · ≈ ' + money(value, "NGN") : '') + '. Add payout details in Wallet first.</p>' +
+        '<p class="form-error">' + esc(w.error) + '</p>' +
+        '<button class="btn btn-primary btn-wide" type="button" data-action="submit-withdraw"' + (w.busy || !ps.isPayoutDay ? " disabled" : "") + '>' + icon("cash") + (w.busy ? ' Sending…' : ps.isPayoutDay ? ' Request withdrawal' : 'Opens ' + ps.nextDay) + '</button>' +
+      '</div>';
+  }
+
+  function renderSheet() {
+    var wrap = document.getElementById("sheet");
+    if (!state.data || !state.sheet) {
+      wrap.hidden = true;
+      wrap.classList.remove("open");
+      wrap.innerHTML = "";
+      return;
+    }
+    var html = "";
+    if (state.sheet === "task") html = renderTaskSheet();
+    else if (state.sheet === "post") html = postSheet();
+    else if (state.sheet === "item") html = itemSheet();
+    else if (state.sheet === "topup") html = topupSheet();
+    else if (state.sheet === "withdraw") html = withdrawSheet();
+    if (!html) {
+      wrap.hidden = true;
+      wrap.classList.remove("open");
+      wrap.innerHTML = "";
+      return;
+    }
+    var wasOpen = wrap.classList.contains("open") && wrap.dataset.kind === state.sheet;
+    wrap.hidden = false;
+    wrap.dataset.kind = state.sheet;
+    wrap.innerHTML = html;
+    if (!wasOpen) requestAnimationFrame(function () { wrap.classList.add("open"); });
+  }
+
+  function openSheet(kind) {
+    state.sheet = kind;
+    haptic();
+    renderSheet();
+  }
+
+  function closeSheet() {
+    state.sheet = null;
+    if (state.sheetPreview) { try { URL.revokeObjectURL(state.sheetPreview); } catch (e) {} }
+    state.sheetPreview = null;
+    state.sheetFile = null;
+    state.sheetTask = null;
+    state.sheetNote = "";
+    state.sheetError = "";
+    state.sheetBusy = false;
+    renderSheet();
+  }
+
+  // ---------------------------------------------------------------- Modal (rules)
   function renderModal() {
     var wrap = document.getElementById("modal");
     if (!state.rulesOpen || !state.data) {
@@ -867,30 +1499,20 @@
     wrap.hidden = false;
     wrap.innerHTML = '' +
       '<div class="modal-backdrop" data-action="close-rules"></div>' +
-      '<div class="modal-card panel" role="dialog" aria-modal="true">' +
+      '<div class="modal-card" role="dialog" aria-modal="true">' +
         '<div class="modal-head">' +
           '<span class="medal">' + icon("shield") + '</span>' +
           '<div><h2>Task rules</h2><p>Read and agree before you start.</p></div>' +
         '</div>' +
         '<ol class="rule-list">' + rules + '</ol>' +
-        '<p class="form-error" id="rulesError">' + esc(state.rulesError) + '</p>' +
-        '<button class="btn btn-gold btn-wide" data-action="agree-rules"' + (state.rulesBusy ? " disabled" : "") + '>' + icon("check") + (state.rulesBusy ? ' Saving…' : ' I agree to the rules') + '</button>' +
+        '<p class="form-error">' + esc(state.rulesError) + '</p>' +
+        '<button class="btn btn-primary btn-wide" data-action="agree-rules"' + (state.rulesBusy ? " disabled" : "") + '>' + icon("check") + (state.rulesBusy ? ' Saving…' : ' I agree to the rules') + '</button>' +
         '<button class="btn btn-ghost btn-wide" data-action="close-rules">Not now</button>' +
       '</div>';
     requestAnimationFrame(function () { wrap.classList.add("open"); });
   }
 
-  // ---------------------------------------------------------------- Actions
-  function resetSheet() {
-    state.sheetTask = null;
-    state.sheetFile = null;
-    if (state.sheetPreview) { try { URL.revokeObjectURL(state.sheetPreview); } catch (e) {} }
-    state.sheetPreview = null;
-    state.sheetNote = "";
-    state.sheetError = "";
-    state.sheetBusy = false;
-  }
-
+  // ---------------------------------------------------------------- Image tools
   function compressImage(file) {
     return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file);
@@ -910,19 +1532,20 @@
           resolve(canvas.toDataURL("image/jpeg", 0.82));
         } catch (e) {
           URL.revokeObjectURL(url);
-          reject(new Error("Could not read the image. Try another screenshot."));
+          reject(new Error("Could not read the image. Try another one."));
         }
       };
       img.onerror = function () {
         URL.revokeObjectURL(url);
-        reject(new Error("Could not read the image. Try another screenshot."));
+        reject(new Error("Could not read the image. Try another one."));
       };
       img.src = url;
     });
   }
 
+  // ---------------------------------------------------------------- Actions
   async function submitProof() {
-    if (state.sheetBusy || state.sheetTask == null) return;
+    if (state.sheetBusy || !state.sheetTask) return;
     if (state.preview) { toast("Open this app inside Telegram to submit."); return; }
     if (!state.sheetFile) {
       state.sheetError = "Choose a screenshot first.";
@@ -934,23 +1557,21 @@
     renderSheet();
     try {
       var image = await compressImage(state.sheetFile);
-      var res = await api("submit", { taskId: state.sheetTask, note: state.sheetNote.trim(), image: image });
-      state.data = res;
-      resetSheet();
-      render();
+      var res = await api("submit", { taskId: state.sheetTask.id, note: state.sheetNote.trim(), image: image });
+      closeSheet();
+      applyData(res);
       toast("Screenshot sent for review");
-      haptic();
     } catch (err) {
       state.sheetBusy = false;
       if (err.code === "rules") {
-        resetSheet();
+        closeSheet();
         state.rulesOpen = true;
         state.rulesPrompted = true;
         render();
         return;
       }
       if (err.code === "payout") {
-        resetSheet();
+        closeSheet();
         state.tab = "wallet";
         state.payoutError = err.message;
         render();
@@ -971,18 +1592,13 @@
     try {
       var f = state.payoutForm;
       var res = await api("save_payout", {
-        method: f.method,
-        bankName: f.bankName,
-        accountNumber: f.accountNumber,
-        accountName: f.accountName,
-        walletAddress: f.walletAddress
+        method: f.method, bankName: f.bankName, accountNumber: f.accountNumber,
+        accountName: f.accountName, walletAddress: f.walletAddress
       });
-      state.data = res;
       state.payoutBusy = false;
       syncPayoutForm();
-      render();
+      applyData(res);
       toast("Payout details saved");
-      haptic();
     } catch (err) {
       state.payoutBusy = false;
       state.payoutError = err.message || "Could not save. Try again.";
@@ -1002,12 +1618,10 @@
     renderModal();
     try {
       var res = await api("accept_rules");
-      state.data = res;
       state.rulesBusy = false;
       state.rulesOpen = false;
-      render();
+      applyData(res);
       toast("Thank you. Follow the rules.");
-      haptic();
     } catch (err) {
       state.rulesBusy = false;
       state.rulesError = err.message || "Could not save. Try again.";
@@ -1015,53 +1629,270 @@
     }
   }
 
-  function copyLink() {
-    var link = state.data && state.data.referralLink;
-    if (!link) return;
-    var done = function () { toast("Link copied"); haptic(); };
+  // Post task wizard ---------------------------------------------------------
+  function openPost() {
+    state.post = { step: 0, title: "", description: "", instructions: "", proof: "", slots: "", reward: "", link: "", file: null, preview: "", error: "", busy: false };
+    state.tab = "tasks";
+    state.tasksSeg = "my";
+    openSheet("post");
+  }
+
+  function validatePostStep() {
+    var p = state.post;
+    var pol = state.data.taskPolicy;
+    var err = "";
+    if (p.step === 0) {
+      if (p.title.trim().length < 2 || p.title.trim().length > 80) err = "Task name must have 2 to 80 letters.";
+    } else if (p.step === 1) {
+      if (p.description.trim().length < 5 || p.description.trim().length > 300) err = "Description must have 5 to 300 letters.";
+    } else if (p.step === 3) {
+      if (p.instructions.trim().length < 5 || p.instructions.trim().length > 500) err = "Instructions must have 5 to 500 letters.";
+    } else if (p.step === 4) {
+      var slots = Number(p.slots);
+      if (!Number.isInteger(slots) || slots < pol.minSlots || slots > pol.maxSlots) err = "Slots must be a whole number from " + pol.minSlots + " to " + pol.maxSlots + ".";
+    } else if (p.step === 5) {
+      var reward = Number(p.reward);
+      if (!Number.isFinite(reward) || reward < pol.minReward || reward > pol.maxReward) err = "Reward must be from " + money(pol.minReward, "NGN") + " to " + money(pol.maxReward, "NGN") + ".";
+    } else if (p.step === 6) {
+      if (p.proof.trim().length < 5 || p.proof.trim().length > 300) err = "Say what the user must send as proof (5 to 300 letters).";
+    } else if (p.step === 7) {
+      if (p.link.trim() && !/^https?:\/\/\S+$/i.test(p.link.trim())) err = "The link must start with http:// or https://.";
+    }
+    p.error = err;
+    return !err;
+  }
+
+  function postNext() {
+    var p = state.post;
+    if (p.step < 8) {
+      if (!validatePostStep()) { renderSheet(); return; }
+      p.step += 1;
+      p.error = "";
+      haptic();
+      renderSheet();
+    }
+  }
+
+  async function postSubmit() {
+    var p = state.post;
+    if (p.busy) return;
+    if (state.preview) { toast("Open this app inside Telegram to post a task."); return; }
+    p.busy = true;
+    p.error = "";
+    renderSheet();
+    try {
+      var image = "";
+      if (p.file) image = await compressImage(p.file);
+      var res = await api("create_task", {
+        title: p.title.trim(), description: p.description.trim(), instructions: p.instructions.trim(),
+        proof: p.proof.trim(), slots: Number(p.slots), reward: Number(p.reward), link: p.link.trim(), image: image
+      });
+      p.busy = false;
+      closeSheet();
+      state.tab = "tasks";
+      state.tasksSeg = "my";
+      applyData(res);
+    } catch (err) {
+      p.busy = false;
+      p.error = err.message || "Could not send the task. Try again.";
+      if (err.code === "balance") state.post.step = 8;
+      renderSheet();
+    }
+  }
+
+  // Store --------------------------------------------------------------------
+  async function submitItem() {
+    var f = state.itemForm;
+    if (f.busy) return;
+    if (state.preview) { toast("Open this app inside Telegram to post an item."); return; }
+    if (f.title.trim().length < 3) { f.error = "Item name must have 3 to 80 letters."; renderSheet(); return; }
+    if (!f.category) { f.error = "Choose a category."; renderSheet(); return; }
+    if (f.description.trim().length < 10) { f.error = "Description must have 10 to 600 letters."; renderSheet(); return; }
+    if (!(Number(f.price) >= 100)) { f.error = "The price must be at least ₦100."; renderSheet(); return; }
+    if (f.content.trim().length < 5) { f.error = "Add the content the buyer gets."; renderSheet(); return; }
+    f.busy = true;
+    f.error = "";
+    renderSheet();
+    try {
+      var image = "";
+      if (f.file) image = await compressImage(f.file);
+      var res = await api("create_item", {
+        title: f.title.trim(), category: f.category, description: f.description.trim(),
+        price: Number(f.price), content: f.content.trim(), image: image
+      });
+      f.busy = false;
+      state.itemForm = { title: "", category: "", description: "", price: "", content: "", file: null, preview: "", error: "", busy: false };
+      closeSheet();
+      state.storeSeg = "sell";
+      applyData(res);
+    } catch (err) {
+      f.busy = false;
+      f.error = err.message || "Could not send the item. Try again.";
+      renderSheet();
+    }
+  }
+
+  async function buyItemFlow(id) {
+    if (state.preview) { toast("Open this app inside Telegram to buy."); return; }
+    try {
+      var res = await api("buy_item", { itemId: id });
+      applyData(res);
+    } catch (err) {
+      toast(err.message || "Could not buy the item.");
+      if (err.code === "store") { state.tab = "store"; state.storeSeg = "shop"; render(); }
+    }
+  }
+
+  async function becomeSellerFlow() {
+    if (state.preview) { toast("Open this app inside Telegram to start selling."); return; }
+    try {
+      var res = await api("become_seller");
+      applyData(res);
+      toast("You are now a store seller");
+    } catch (err) {
+      toast(err.message || "Could not pay the seller fee.");
+      if (err.code === "balance") openSheet("topup");
+    }
+  }
+
+  async function removeItemFlow(id) {
+    if (state.preview) { toast("Open this app inside Telegram to manage items."); return; }
+    try {
+      var res = await api("remove_item", { itemId: id });
+      applyData(res);
+      toast("Item removed");
+    } catch (err) { toast(err.message || "Could not remove the item."); }
+  }
+
+  // Top up -------------------------------------------------------------------
+  async function startTopupFlow() {
+    var t = state.topup;
+    if (t.busy) return;
+    if (state.preview) { toast("Open this app inside Telegram to top up."); return; }
+    var amount = Number(t.amount);
+    if (!Number.isFinite(amount) || amount < 100) { t.error = "The smallest top-up is ₦100."; renderSheet(); return; }
+    t.busy = true;
+    t.error = "";
+    renderSheet();
+    try {
+      var res = await api("topup", { amount: amount });
+      t.busy = false;
+      t.pendingRef = res.reference || "";
+      try { window.localStorage.setItem("tgb_pending_ref", t.pendingRef); } catch (e) {}
+      renderSheet();
+      if (res.url) openLink(res.url);
+      toast("Finish the payment in Paystack, then come back and tap check.");
+    } catch (err) {
+      t.busy = false;
+      t.error = err.message || "Could not start the payment.";
+      renderSheet();
+    }
+  }
+
+  async function verifyTopup(reference, silent) {
+    var t = state.topup;
+    if (!reference || t.checking) return;
+    if (state.preview) { toast("Open this app inside Telegram to check the payment."); return; }
+    t.checking = true;
+    if (state.sheet === "topup") renderSheet();
+    try {
+      var res = await api("verify_topup", { reference: reference });
+      t.checking = false;
+      t.pendingRef = "";
+      try { window.localStorage.removeItem("tgb_pending_ref"); } catch (e) {}
+      if (res.topup && res.topup.credited) { res.notice = money(res.topup.amount, "NGN") + " added to your wallet."; }
+      else if (res.topup) { res.notice = "This payment was already added."; }
+      if (state.sheet === "topup") { state.sheet = null; renderSheet(); }
+      applyData(res, silent);
+    } catch (err) {
+      t.checking = false;
+      t.error = err.message || "The payment is not complete yet.";
+      if (state.sheet === "topup") renderSheet();
+      if (!silent) toast(t.error);
+    }
+  }
+
+  // Withdraw -----------------------------------------------------------------
+  async function submitWithdraw() {
+    var w = state.withdraw;
+    if (w.busy) return;
+    if (state.preview) { toast("Open this app inside Telegram to withdraw."); return; }
+    var amount = Number(w.amount);
+    if (!Number.isFinite(amount) || amount <= 0) { w.error = "Send an amount more than zero."; renderSheet(); return; }
+    w.busy = true;
+    w.error = "";
+    renderSheet();
+    try {
+      var res = await api("withdraw", { currency: w.currency, amount: amount });
+      w.busy = false;
+      w.amount = "";
+      closeSheet();
+      applyData(res);
+    } catch (err) {
+      w.busy = false;
+      w.error = err.message || "Could not request the withdrawal.";
+      renderSheet();
+    }
+  }
+
+  // Ads ----------------------------------------------------------------------
+  async function watchAd() {
+    var d = state.data;
+    var ads = d.ads || {};
+    if (state.preview) { toast("Open this app inside Telegram to watch ads."); return; }
+    if (!ads.rewarded || !window.Adsgram) { toast("Ads are not ready yet. Try again later."); return; }
+    if ((ads.remaining || 0) <= 0) { toast("You reached the daily ad limit. Come back tomorrow."); return; }
+    try {
+      var controller = window.Adsgram.init({ blockId: ads.blockId });
+      var result = await controller.show();
+      if (result && result.done === false) { toast("Watch the full ad to get the reward."); return; }
+      var res = await api("claim_ad");
+      applyData(res);
+    } catch (err) {
+      toast("The ad could not be shown. Try again.");
+    }
+  }
+
+  // Misc ---------------------------------------------------------------------
+  function copyText(text) {
+    if (!text) return;
+    var done = function () { toast("Copied"); haptic(); };
     var fallback = function () {
       var area = document.createElement("textarea");
-      area.value = link;
+      area.value = text;
       area.style.position = "fixed";
       area.style.opacity = "0";
       document.body.appendChild(area);
       area.select();
-      try { document.execCommand("copy"); done(); } catch (e) { toast("Copy the link from the box."); }
+      try { document.execCommand("copy"); done(); } catch (e) { toast("Copy the text from the box."); }
       document.body.removeChild(area);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(link).then(done, fallback);
-    } else {
-      fallback();
-    }
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else fallback();
   }
-
+  function copyLink() { copyText(state.data && state.data.referralLink); }
   function shareLink() {
     var link = state.data && state.data.referralLink;
     if (!link) return;
     var shareUrl = "https://t.me/share/url?url=" + encodeURIComponent(link) + "&text=" + encodeURIComponent("Join me on Task & Gmail Bot and earn with simple tasks.");
-    try {
-      if (tg && tg.openTelegramLink) { tg.openTelegramLink(shareUrl); haptic(); return; }
-    } catch (e) {}
+    try { if (tg && tg.openTelegramLink) { tg.openTelegramLink(shareUrl); haptic(); return; } } catch (e) {}
     window.open(shareUrl, "_blank");
   }
-
   function openLink(url) {
     if (!url) return;
-    try {
-      if (tg && tg.openLink) { tg.openLink(url); return; }
-    } catch (e) {}
+    try { if (tg && tg.openLink) { tg.openLink(url); return; } } catch (e) {}
     window.open(url, "_blank");
   }
-
   function setTab(tab) {
     state.tab = tab;
-    if (tab === "tasks" && state.data && !state.data.rulesAccepted && !state.rulesPrompted) {
+    if (tab === "tasks" && state.data && !state.data.rulesAccepted && !state.rulesPrompted && state.tasksSeg === "earn") {
       state.rulesPrompted = true;
       state.rulesOpen = true;
       state.rulesError = "";
     }
     haptic();
+    window.scrollTo(0, 0);
     render();
   }
 
@@ -1071,52 +1902,101 @@
     if (!target) return;
 
     var tabEl = target.closest("[data-tab]");
-    if (tabEl) {
-      setTab(tabEl.getAttribute("data-tab"));
-      return;
-    }
-
+    if (tabEl) { setTab(tabEl.getAttribute("data-tab")); return; }
     var actionEl = target.closest("[data-action]");
     if (!actionEl) return;
     var action = actionEl.getAttribute("data-action");
 
-    if (action === "retry") { init(); return; }
+    if (action === "retry") {
+      if (state.preview) { render(); return; }
+      state.loading = true; render();
+      refresh().then(function () { state.loading = false; render(); });
+      return;
+    }
     if (action === "open-rules") {
-      state.rulesOpen = true;
-      state.rulesError = "";
-      state.rulesPrompted = true;
-      renderModal();
-      return;
+      state.rulesOpen = true; state.rulesError = ""; state.rulesPrompted = true; renderModal(); return;
     }
-    if (action === "close-rules") {
-      state.rulesOpen = false;
-      renderModal();
-      return;
-    }
+    if (action === "close-rules") { state.rulesOpen = false; renderModal(); return; }
     if (action === "agree-rules") { agreeRules(); return; }
+
+    if (action === "tasks-seg") { state.tasksSeg = actionEl.getAttribute("data-seg"); haptic(); render(); return; }
+    if (action === "store-seg") { state.storeSeg = actionEl.getAttribute("data-seg"); haptic(); render(); return; }
 
     if (action === "open-task") {
       if (state.data && !state.data.rulesAccepted && !state.preview) {
-        state.rulesOpen = true;
-        state.rulesPrompted = true;
-        state.rulesError = "";
-        renderModal();
-        return;
+        state.rulesOpen = true; state.rulesPrompted = true; state.rulesError = ""; renderModal(); return;
       }
-      state.sheetTask = Number(actionEl.getAttribute("data-id"));
-      state.sheetError = "";
-      state.sheetNote = "";
-      state.sheetBusy = false;
-      state.sheetFile = null;
+      var id = Number(actionEl.getAttribute("data-id"));
+      var task = (state.data.tasks || []).filter(function (t) { return t.id === id; })[0];
+      if (!task) return;
+      state.sheetTask = task;
+      state.sheetError = ""; state.sheetNote = ""; state.sheetBusy = false; state.sheetFile = null;
       if (state.sheetPreview) { try { URL.revokeObjectURL(state.sheetPreview); } catch (e) {} }
       state.sheetPreview = null;
+      openSheet("task");
+      return;
+    }
+    if (action === "close-sheet") { closeSheet(); return; }
+    if (action === "open-link") { openLink(actionEl.getAttribute("data-url")); return; }
+    if (action === "submit-task") { submitProof(); return; }
+    if (action === "copy-text") { copyText(actionEl.getAttribute("data-text")); return; }
+    if (action === "copy-ref") { copyLink(); return; }
+    if (action === "share-ref") { shareLink(); return; }
+
+    if (action === "open-post") { openPost(); return; }
+    if (action === "post-next") { postNext(); return; }
+    if (action === "post-back") {
+      if (state.post.step > 0) { state.post.step -= 1; state.post.error = ""; haptic(); renderSheet(); }
+      return;
+    }
+    if (action === "post-skip") {
+      state.post.error = "";
+      if (state.post.step === 2) { state.post.file = null; if (state.post.preview) { try { URL.revokeObjectURL(state.post.preview); } catch (e) {} } state.post.preview = ""; }
+      if (state.post.step === 7) state.post.link = "";
+      state.post.step += 1;
       haptic();
       renderSheet();
       return;
     }
-    if (action === "close-sheet") { resetSheet(); renderSheet(); return; }
-    if (action === "open-link") { openLink(actionEl.getAttribute("data-url")); return; }
-    if (action === "submit-task") { submitProof(); return; }
+    if (action === "post-submit") { postSubmit(); return; }
+
+    if (action === "become-seller") { becomeSellerFlow(); return; }
+    if (action === "open-item") {
+      state.itemForm = { title: "", category: "", description: "", price: "", content: "", file: null, preview: "", error: "", busy: false };
+      openSheet("item"); return;
+    }
+    if (action === "submit-item") { submitItem(); return; }
+    if (action === "buy-item") { buyItemFlow(Number(actionEl.getAttribute("data-id"))); return; }
+    if (action === "remove-item") { removeItemFlow(Number(actionEl.getAttribute("data-id"))); return; }
+
+    if (action === "open-topup") {
+      state.topup.error = "";
+      openSheet("topup"); return;
+    }
+    if (action === "topup-chip") {
+      state.topup.amount = actionEl.getAttribute("data-amount");
+      state.topup.error = "";
+      haptic();
+      renderSheet();
+      return;
+    }
+    if (action === "start-topup") { startTopupFlow(); return; }
+    if (action === "check-topup") { verifyTopup(state.topup.pendingRef, false); return; }
+
+    if (action === "open-withdraw") {
+      if (state.data && !state.data.payout && !state.preview) { toast("Add your payout details first."); return; }
+      state.withdraw.error = "";
+      openSheet("withdraw"); return;
+    }
+    if (action === "wd-currency") {
+      state.withdraw.currency = actionEl.getAttribute("data-cur") === "USD" ? "USD" : "NGN";
+      state.withdraw.error = "";
+      renderSheet();
+      return;
+    }
+    if (action === "submit-withdraw") { submitWithdraw(); return; }
+
+    if (action === "watch-ad") { watchAd(); return; }
 
     if (action === "payout-method") {
       state.payoutForm.method = actionEl.getAttribute("data-method");
@@ -1125,35 +2005,50 @@
       render();
       return;
     }
-
-    if (action === "copy-ref") { copyLink(); return; }
-    if (action === "share-ref") { shareLink(); return; }
   });
 
   document.addEventListener("input", function (event) {
     var t = event.target;
     if (!(t instanceof HTMLElement)) return;
-    if (t.id === "proofNote") {
-      state.sheetNote = t.value;
-      return;
-    }
-    if (t.closest("#payoutForm")) {
-      var name = t.getAttribute("name");
-      if (name) {
-        state.payoutForm[name] = t.value;
-        state.payoutError = "";
-      }
-    }
+    var postField = t.getAttribute("data-post");
+    if (postField) { state.post[postField] = t.value; return; }
+    var itemField = t.getAttribute("data-item");
+    if (itemField) { state.itemForm[itemField] = t.value; return; }
+    var payoutField = t.getAttribute("data-payout");
+    if (payoutField) { state.payoutForm[payoutField] = t.value; state.payoutError = ""; return; }
+    if (t.id === "proofNote") { state.sheetNote = t.value; return; }
+    if (t.id === "topupAmount") { state.topup.amount = t.value.replace(/[^\d.]/g, ""); state.topup.error = ""; return; }
+    if (t.id === "withdrawAmount") { state.withdraw.amount = t.value.replace(/[^\d.]/g, ""); state.withdraw.error = ""; return; }
   });
 
   document.addEventListener("change", function (event) {
     var t = event.target;
-    if (t && t.id === "proofInput" && t.files && t.files[0]) {
+    if (!t) return;
+    var itemField = t.getAttribute && t.getAttribute("data-item");
+    if (itemField === "category") { state.itemForm.category = t.value; return; }
+    if (t.id === "proofInput" && t.files && t.files[0]) {
       state.sheetFile = t.files[0];
       if (state.sheetPreview) { try { URL.revokeObjectURL(state.sheetPreview); } catch (e) {} }
       state.sheetPreview = URL.createObjectURL(t.files[0]);
       state.sheetError = "";
       renderSheet();
+      return;
+    }
+    if (t.id === "postImage" && t.files && t.files[0]) {
+      state.post.file = t.files[0];
+      if (state.post.preview) { try { URL.revokeObjectURL(state.post.preview); } catch (e) {} }
+      state.post.preview = URL.createObjectURL(t.files[0]);
+      state.post.error = "";
+      renderSheet();
+      return;
+    }
+    if (t.id === "itemImage" && t.files && t.files[0]) {
+      state.itemForm.file = t.files[0];
+      if (state.itemForm.preview) { try { URL.revokeObjectURL(state.itemForm.preview); } catch (e) {} }
+      state.itemForm.preview = URL.createObjectURL(t.files[0]);
+      state.itemForm.error = "";
+      renderSheet();
+      return;
     }
   });
 
@@ -1161,6 +2056,13 @@
     if (event.target && event.target.id === "payoutForm") {
       event.preventDefault();
       savePayoutForm();
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" && event.target instanceof HTMLElement) {
+      var field = event.target.getAttribute("data-post");
+      if (field && event.target.tagName === "INPUT") { event.preventDefault(); postNext(); }
     }
   });
 

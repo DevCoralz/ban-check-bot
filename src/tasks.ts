@@ -1,11 +1,22 @@
-// Tasks, submissions, payout details, task rules and referrals for the
+// Tasks, submissions, payouts, rules, referrals and user-created tasks for the
 // earning platform.
 import { all, insert, one, run } from "./db.js";
 import { scheduleTaskBackup } from "./taskBackup.js";
+import { addTx, balanceOf, balances, debit } from "./wallet.js";
 
 export type PayoutMethod = "bank" | "minipay" | "usdt";
 export type SubmissionStatus = "pending" | "approved" | "rejected";
 export type RewardCurrency = "NGN" | "USD";
+export type TaskReviewStatus = "pending" | "approved" | "rejected";
+
+// User task pricing. A user can post a task and other users do it.
+export const USER_TASK_MIN_SLOTS = 100;
+export const USER_TASK_MAX_SLOTS = 100_000;
+export const USER_TASK_MIN_REWARD = 200;
+export const USER_TASK_MAX_REWARD = 1000;
+export const USER_TASK_MIN_POOL = 5000;
+export const TASK_FEE_RATE = 0.1;
+export const ADMIN_TASK_MAX_SLOTS = 100_000;
 
 export interface Payout {
   userId: number;
@@ -20,12 +31,21 @@ export interface Payout {
 export interface Task {
   id: number;
   title: string;
+  description: string;
   instructions: string;
+  proof: string;
   imageFileId?: string;
   link?: string;
   rewardAmount: number;
   rewardCurrency: RewardCurrency;
+  slotsTotal: number;
+  slotsFilled: number;
   active: boolean;
+  reviewStatus: TaskReviewStatus;
+  reviewNote?: string;
+  creatorId: number;
+  creatorUsername?: string;
+  feeAmount: number;
   createdAt: number;
 }
 
@@ -51,6 +71,7 @@ export interface SubmissionView extends Submission {
 export interface WalletTotals {
   approved: Record<RewardCurrency, number>;
   pending: Record<RewardCurrency, number>;
+  available: Record<RewardCurrency, number>;
   completed: number;
   underReview: number;
   rejected: number;
@@ -64,9 +85,11 @@ export const TASK_RULES: string[] = [
   "Send one submission for each task. Wait for the admin to review it.",
   "Do not send the same screenshot for more than one task.",
   "The admin can accept or reject any submission. The admin's decision is final.",
-  "Payment is sent only after the admin accepts your task.",
+  "Payment is added to your wallet only after the admin accepts your task.",
   "Add your payout details before you submit: a Nigeria bank account, MiniPay or USDT (TRC20).",
   "Give correct payout details. Wrong details can make you lose your pay.",
+  "Withdrawals are open on Friday and Monday only, inside the admin limits.",
+  "If you post your own task, other users do it. Your reward budget is held until the task ends.",
   "If you cheat, your submissions are rejected and you can be blocked.",
 ];
 
@@ -77,6 +100,10 @@ function text(value: unknown): string | undefined {
 function num(value: unknown, fallback = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function currencyOf(value: unknown): RewardCurrency {
@@ -178,37 +205,68 @@ export async function acceptRules(userId: number): Promise<void> {
 // ---------------------------------------------------------------------------
 
 function rowToTask(row: Record<string, unknown>): Task {
+  const review = text(row.review_status);
   return {
     id: num(row.id),
     title: String(row.title ?? ""),
+    description: String(row.description ?? ""),
     instructions: String(row.instructions ?? ""),
+    proof: String(row.proof_instructions ?? ""),
     imageFileId: text(row.image_file_id),
     link: text(row.link),
     rewardAmount: num(row.reward_amount),
     rewardCurrency: currencyOf(row.reward_currency),
+    slotsTotal: Math.max(1, num(row.slots_total, 1)),
+    slotsFilled: Math.max(0, num(row.slots_filled, 0)),
     active: num(row.active) !== 0,
+    reviewStatus: review === "pending" || review === "rejected" ? review : "approved",
+    reviewNote: text(row.review_note),
+    creatorId: num(row.creator_id),
+    creatorUsername: text(row.creator_username),
+    feeAmount: round2(num(row.fee_amount)),
     createdAt: num(row.created_at),
   };
 }
 
-export async function createTask(input: {
+export interface CreateTaskInput {
   title: string;
+  description: string;
   instructions: string;
+  proof: string;
   imageFileId?: string;
   link?: string;
   rewardAmount: number;
   rewardCurrency: RewardCurrency;
-}): Promise<number> {
+  slotsTotal: number;
+  creatorId?: number;
+  creatorUsername?: string;
+  reviewStatus?: TaskReviewStatus;
+  feeAmount?: number;
+  active?: boolean;
+}
+
+export async function createTask(input: CreateTaskInput): Promise<number> {
+  const reviewStatus = input.reviewStatus ?? "approved";
+  const active = input.active ?? reviewStatus === "approved";
   const id = await insert(
-    `INSERT INTO tasks (title, instructions, image_file_id, link, reward_amount, reward_currency, active, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+    `INSERT INTO tasks (title, description, instructions, proof_instructions, image_file_id, link, reward_amount, reward_currency,
+       slots_total, slots_filled, active, review_status, creator_id, creator_username, fee_amount, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
     [
       input.title,
+      input.description,
       input.instructions,
+      input.proof,
       input.imageFileId ?? null,
       input.link ?? null,
       input.rewardAmount,
       input.rewardCurrency,
+      input.slotsTotal,
+      active ? 1 : 0,
+      reviewStatus,
+      input.creatorId ?? 0,
+      input.creatorUsername ?? null,
+      round2(input.feeAmount ?? 0),
       Date.now(),
     ],
   );
@@ -222,13 +280,37 @@ export async function getTask(id: number): Promise<Task | undefined> {
 }
 
 export async function listActiveTasks(): Promise<Task[]> {
-  const rows = await all<Record<string, unknown>>("SELECT * FROM tasks WHERE active = 1 ORDER BY id ASC");
+  const rows = await all<Record<string, unknown>>(
+    "SELECT * FROM tasks WHERE active = 1 AND review_status = 'approved' ORDER BY id ASC",
+  );
   return rows.map(rowToTask);
 }
 
 export async function listAllTasks(): Promise<Task[]> {
   const rows = await all<Record<string, unknown>>("SELECT * FROM tasks ORDER BY id DESC");
   return rows.map(rowToTask);
+}
+
+export async function listUserCreatedTasks(creatorId: number, limit = 10): Promise<Task[]> {
+  const rows = await all<Record<string, unknown>>(
+    "SELECT * FROM tasks WHERE creator_id = ? ORDER BY id DESC LIMIT ?",
+    [creatorId, limit],
+  );
+  return rows.map(rowToTask);
+}
+
+export async function listPendingUserTasks(): Promise<Task[]> {
+  const rows = await all<Record<string, unknown>>(
+    "SELECT * FROM tasks WHERE creator_id > 0 AND review_status = 'pending' ORDER BY id ASC LIMIT 25",
+  );
+  return rows.map(rowToTask);
+}
+
+export async function countPendingUserTasks(): Promise<number> {
+  const row = await one<Record<string, unknown>>(
+    "SELECT COUNT(*) AS n FROM tasks WHERE creator_id > 0 AND review_status = 'pending'",
+  );
+  return num(row?.n);
 }
 
 export async function setTaskActive(id: number, active: boolean): Promise<void> {
@@ -240,6 +322,11 @@ export async function setTaskActive(id: number, active: boolean): Promise<void> 
 export async function deleteTask(id: number): Promise<"deleted" | "paused" | "missing"> {
   const task = await getTask(id);
   if (!task) return "missing";
+  if (task.reviewStatus === "pending" && task.creatorId > 0) {
+    // Not published yet: reject and return the money.
+    await rejectUserTask(id);
+    return "deleted";
+  }
   const row = await one<Record<string, unknown>>("SELECT COUNT(*) AS n FROM task_submissions WHERE task_id = ?", [id]);
   if (num(row?.n) > 0) {
     await setTaskActive(id, false);
@@ -248,6 +335,186 @@ export async function deleteTask(id: number): Promise<"deleted" | "paused" | "mi
   await run("DELETE FROM tasks WHERE id = ?", [id]);
   scheduleTaskBackup();
   return "deleted";
+}
+
+// ---------------------------------------------------------------------------
+// User-created tasks: pricing, funding, review and refunds
+// ---------------------------------------------------------------------------
+
+export interface UserTaskQuote {
+  slots: number;
+  reward: number;
+  pool: number;
+  fee: number;
+  total: number;
+}
+
+/** Price for a user task: slots × reward, plus the 10% platform fee. */
+export function quoteUserTask(slots: number, reward: number): UserTaskQuote {
+  const pool = round2(slots * reward);
+  const fee = round2(pool * TASK_FEE_RATE);
+  return { slots, reward, pool, fee, total: round2(pool + fee) };
+}
+
+export interface UserTaskInput {
+  title: string;
+  description: string;
+  instructions: string;
+  proof: string;
+  imageFileId?: string;
+  link?: string;
+  slots: number;
+  reward: number;
+}
+
+export type UserTaskResult = { ok: true; taskId: number; quote: UserTaskQuote } | { ok: false; error: string };
+
+/** Check the rules for a user task. Returns a plain error message, or undefined. */
+export function validateUserTaskInput(input: UserTaskInput): string | undefined {
+  const title = input.title.replace(/\s+/g, " ").trim();
+  if (title.length < 2 || title.length > 80) return "Task name must have 2 to 80 letters.";
+  if (input.description.trim().length < 5 || input.description.length > 300) {
+    return "Task description must have 5 to 300 letters.";
+  }
+  if (input.instructions.trim().length < 5 || input.instructions.length > 500) {
+    return "Instructions must have 5 to 500 letters.";
+  }
+  if (input.proof.trim().length < 5 || input.proof.length > 300) {
+    return "Say what the user must send as proof (5 to 300 letters).";
+  }
+  if (!Number.isInteger(input.slots) || input.slots < USER_TASK_MIN_SLOTS) {
+    return `A task needs at least ${USER_TASK_MIN_SLOTS} slots.`;
+  }
+  if (input.slots > USER_TASK_MAX_SLOTS) return `A task can have at most ${USER_TASK_MAX_SLOTS} slots.`;
+  if (!Number.isFinite(input.reward) || input.reward < USER_TASK_MIN_REWARD || input.reward > USER_TASK_MAX_REWARD) {
+    return `Each completed task pays ₦${USER_TASK_MIN_REWARD} to ₦${USER_TASK_MAX_REWARD}.`;
+  }
+  if (input.link && !/^https?:\/\/\S+$/i.test(input.link)) return "The link must start with http:// or https://.";
+  if (input.link && input.link.length > 500) return "That link is too long.";
+  return undefined;
+}
+
+/** Take the money from the creator, hold it, and create the task for review. */
+export async function createUserTask(
+  creatorId: number,
+  creatorUsername: string | undefined,
+  input: UserTaskInput,
+): Promise<UserTaskResult> {
+  const error = validateUserTaskInput(input);
+  if (error) return { ok: false, error };
+  const reward = round2(input.reward);
+  const quote = quoteUserTask(input.slots, reward);
+  if (quote.pool < USER_TASK_MIN_POOL) {
+    return { ok: false, error: `A task budget must start from ₦${USER_TASK_MIN_POOL}.` };
+  }
+  const paid = await debit(creatorId, "NGN", quote.total, "task_funding", undefined, `Funding task: ${input.title}`);
+  if (!paid) {
+    const balance = await balanceOf(creatorId, "NGN");
+    return {
+      ok: false,
+      error: `This task costs ₦${quote.total} (₦${quote.pool} rewards + ₦${quote.fee} fee). Your balance is ₦${balance}. Top up first.`,
+    };
+  }
+  const taskId = await createTask({
+    title: input.title.replace(/\s+/g, " ").trim(),
+    description: input.description.trim(),
+    instructions: input.instructions.trim(),
+    proof: input.proof.trim(),
+    imageFileId: input.imageFileId,
+    link: input.link,
+    rewardAmount: reward,
+    rewardCurrency: "NGN",
+    slotsTotal: input.slots,
+    creatorId,
+    creatorUsername,
+    reviewStatus: "pending",
+    feeAmount: quote.fee,
+    active: false,
+  });
+  // Store the task id on the funding entry for a clear history line.
+  await run("UPDATE wallet_tx SET ref = ?, note = ? WHERE user_id = ? AND kind = 'task_funding' AND note = ?", [
+    taskId,
+    `Funding task #${taskId}`,
+    creatorId,
+    `Funding task: ${input.title.replace(/\s+/g, " ").trim()}`,
+  ]);
+  scheduleTaskBackup();
+  return { ok: true, taskId, quote };
+}
+
+export async function approveUserTask(id: number): Promise<Task | undefined> {
+  await run("UPDATE tasks SET review_status = 'approved', active = 1, review_note = NULL WHERE id = ? AND review_status = 'pending'", [
+    id,
+  ]);
+  scheduleTaskBackup();
+  return getTask(id);
+}
+
+/** Reject a pending user task and give the creator all their money back. */
+export async function rejectUserTask(id: number, reason?: string): Promise<Task | undefined> {
+  const task = await getTask(id);
+  if (!task || task.reviewStatus !== "pending" || task.creatorId <= 0) return task;
+  const changed = await run(
+    "UPDATE tasks SET review_status = 'rejected', active = 0, review_note = COALESCE(?, review_note) WHERE id = ? AND review_status = 'pending'",
+    [reason ?? null, id],
+  );
+  if (changed > 0) {
+    const quote = quoteUserTask(task.slotsTotal, task.rewardAmount);
+    await addTx(task.creatorId, "NGN", quote.total, "task_refund", id, `Task #${id} rejected, money returned`);
+  }
+  scheduleTaskBackup();
+  return getTask(id);
+}
+
+export async function setTaskImage(id: number, fileId: string): Promise<void> {
+  await run("UPDATE tasks SET image_file_id = ? WHERE id = ?", [fileId, id]);
+  scheduleTaskBackup();
+}
+
+export async function setTaskReviewNote(id: number, note: string): Promise<void> {
+  await run("UPDATE tasks SET review_note = ? WHERE id = ?", [note, id]);
+  scheduleTaskBackup();
+}
+
+/** Stop a task. Unused reward slots go back to the creator (the fee is kept). */
+export async function endTaskWithRefund(id: number): Promise<{ task?: Task; refund: number }> {
+  const task = await getTask(id);
+  if (!task) return { refund: 0 };
+  await setTaskActive(id, false);
+  let refund = 0;
+  if (task.creatorId > 0 && task.reviewStatus === "approved") {
+    const unused = Math.max(0, task.slotsTotal - task.slotsFilled);
+    refund = round2(unused * task.rewardAmount);
+    if (refund > 0) {
+      await addTx(task.creatorId, "NGN", refund, "task_refund", id, `Task #${id} ended, unused slots returned`);
+    }
+  }
+  scheduleTaskBackup();
+  return { task, refund };
+}
+
+/** Why a user cannot submit this task now, or undefined when they can. */
+export async function taskSubmitBlock(
+  userId: number,
+  task: Task,
+): Promise<{ code: "closed" | "own" | "full" | "pending" | "approved"; error: string } | undefined> {
+  if (!task.active || task.reviewStatus !== "approved") {
+    return { code: "closed", error: "This task is no longer open." };
+  }
+  if (task.creatorId > 0 && task.creatorId === userId) {
+    return { code: "own", error: "You cannot do your own task." };
+  }
+  if (task.slotsFilled >= task.slotsTotal) {
+    return { code: "full", error: "All slots for this task are filled." };
+  }
+  const last = await latestSubmissionFor(userId, task.id);
+  if (last?.status === "pending") {
+    return { code: "pending", error: "Your submission for this task is already under review." };
+  }
+  if (last?.status === "approved") {
+    return { code: "approved", error: "The admin already accepted this task." };
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -358,12 +625,62 @@ export async function setSubmissionStatus(
   scheduleTaskBackup();
 }
 
+/**
+ * Accept a submission: mark it approved, add the reward to the worker's wallet,
+ * fill one slot, and close the task when all slots are filled.
+ */
+export async function approveSubmission(id: number): Promise<{ sub?: SubmissionView; task?: Task }> {
+  const sub = await getSubmission(id);
+  if (!sub) return {};
+  const changed = await run(
+    "UPDATE task_submissions SET status = 'approved', reviewed_at = ? WHERE id = ? AND status = 'pending'",
+    [Date.now(), id],
+  );
+  if (changed > 0) {
+    await addTx(sub.userId, sub.taskRewardCurrency, sub.taskRewardAmount, "task_reward", sub.id, `Task: ${sub.taskTitle}`);
+    await run("UPDATE tasks SET slots_filled = slots_filled + 1 WHERE id = ?", [sub.taskId]);
+    const task = await getTask(sub.taskId);
+    if (task && task.slotsFilled >= task.slotsTotal) {
+      await setTaskActive(task.id, false);
+    }
+  }
+  scheduleTaskBackup();
+  return { sub: await getSubmission(id), task: await getTask(sub.taskId) };
+}
+
+/**
+ * Approved submissions from before the wallet ledger existed get their reward
+ * entry once, so old earnings show up in the wallet balance.
+ */
+export async function backfillTaskRewards(): Promise<number> {
+  const rows = await all<Record<string, unknown>>(
+    `SELECT s.id AS id, s.user_id AS user_id, t.title AS title, t.reward_amount AS reward_amount, t.reward_currency AS reward_currency
+     FROM task_submissions s JOIN tasks t ON t.id = s.task_id
+     WHERE s.status = 'approved'
+       AND NOT EXISTS (SELECT 1 FROM wallet_tx w WHERE w.kind = 'task_reward' AND w.ref = s.id)`,
+  );
+  for (const row of rows) {
+    await addTx(num(row.user_id), currencyOf(row.reward_currency), num(row.reward_amount), "task_reward", num(row.id), `Task: ${String(row.title ?? "")}`);
+  }
+  if (rows.length > 0) scheduleTaskBackup();
+  return rows.length;
+}
+
+export async function rejectSubmission(id: number): Promise<SubmissionView | undefined> {
+  await run("UPDATE task_submissions SET status = 'rejected', reviewed_at = ? WHERE id = ? AND status = 'pending'", [
+    Date.now(),
+    id,
+  ]);
+  scheduleTaskBackup();
+  return getSubmission(id);
+}
+
 export async function setReviewNote(id: number, note: string): Promise<void> {
   await run("UPDATE task_submissions SET review_note = ? WHERE id = ?", [note, id]);
   scheduleTaskBackup();
 }
 
-/** Approved and pending earnings per currency, plus submission counts. */
+/** Earned, pending and spendable money per currency, plus submission counts. */
 export async function walletFor(userId: number): Promise<WalletTotals> {
   const rows = await all<Record<string, unknown>>(
     `SELECT s.status AS status, t.reward_amount AS reward_amount, t.reward_currency AS reward_currency
@@ -373,6 +690,7 @@ export async function walletFor(userId: number): Promise<WalletTotals> {
   const totals: WalletTotals = {
     approved: { NGN: 0, USD: 0 },
     pending: { NGN: 0, USD: 0 },
+    available: { NGN: 0, USD: 0 },
     completed: 0,
     underReview: 0,
     rejected: 0,
@@ -392,9 +710,10 @@ export async function walletFor(userId: number): Promise<WalletTotals> {
     }
   }
   for (const currency of ["NGN", "USD"] as RewardCurrency[]) {
-    totals.approved[currency] = Math.round(totals.approved[currency] * 100) / 100;
-    totals.pending[currency] = Math.round(totals.pending[currency] * 100) / 100;
+    totals.approved[currency] = round2(totals.approved[currency]);
+    totals.pending[currency] = round2(totals.pending[currency]);
   }
+  totals.available = await balances(userId);
   return totals;
 }
 

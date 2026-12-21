@@ -1,4 +1,5 @@
-// Small SQLite database for users, tasks, submissions, payouts and referrals.
+// Small SQLite database for users, tasks, submissions, payouts, wallet, store,
+// withdrawals, payments and referrals.
 //
 // On a host with an ephemeral disk (Render free) the data must live outside the
 // container, so Turso (hosted SQLite) is used when TURSO_DATABASE_URL is set.
@@ -48,12 +49,21 @@ const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS tasks (
      id INTEGER PRIMARY KEY AUTOINCREMENT,
      title TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
      instructions TEXT NOT NULL,
+     proof_instructions TEXT NOT NULL DEFAULT '',
      image_file_id TEXT,
      link TEXT,
      reward_amount REAL NOT NULL DEFAULT 0,
      reward_currency TEXT NOT NULL DEFAULT 'NGN',
+     slots_total INTEGER NOT NULL DEFAULT 1,
+     slots_filled INTEGER NOT NULL DEFAULT 0,
      active INTEGER NOT NULL DEFAULT 1,
+     review_status TEXT NOT NULL DEFAULT 'approved',
+     review_note TEXT,
+     creator_id INTEGER NOT NULL DEFAULT 0,
+     creator_username TEXT,
+     fee_amount REAL NOT NULL DEFAULT 0,
      created_at INTEGER NOT NULL DEFAULT 0
    )`,
   `CREATE TABLE IF NOT EXISTS task_submissions (
@@ -73,20 +83,103 @@ const SCHEMA: string[] = [
      inviter_id INTEGER NOT NULL,
      created_at INTEGER NOT NULL DEFAULT 0
    )`,
+  `CREATE TABLE IF NOT EXISTS wallet_tx (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id INTEGER NOT NULL,
+     currency TEXT NOT NULL DEFAULT 'NGN',
+     amount REAL NOT NULL DEFAULT 0,
+     kind TEXT NOT NULL,
+     ref INTEGER,
+     note TEXT,
+     created_at INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS store_sellers (
+     user_id INTEGER PRIMARY KEY,
+     fee REAL NOT NULL DEFAULT 0,
+     paid_at INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS store_items (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     seller_id INTEGER NOT NULL,
+     seller_username TEXT,
+     title TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
+     category TEXT NOT NULL DEFAULT '',
+     price REAL NOT NULL DEFAULT 0,
+     currency TEXT NOT NULL DEFAULT 'NGN',
+     content TEXT NOT NULL DEFAULT '',
+     image_file_id TEXT,
+     status TEXT NOT NULL DEFAULT 'pending',
+     review_note TEXT,
+     sales_count INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL DEFAULT 0,
+     reviewed_at INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS store_purchases (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     item_id INTEGER NOT NULL,
+     buyer_id INTEGER NOT NULL,
+     seller_id INTEGER NOT NULL,
+     price REAL NOT NULL DEFAULT 0,
+     currency TEXT NOT NULL DEFAULT 'NGN',
+     commission REAL NOT NULL DEFAULT 0,
+     fee REAL NOT NULL DEFAULT 0,
+     seller_amount REAL NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS withdrawals (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id INTEGER NOT NULL,
+     username TEXT,
+     currency TEXT NOT NULL DEFAULT 'NGN',
+     amount REAL NOT NULL DEFAULT 0,
+     naira_value REAL NOT NULL DEFAULT 0,
+     status TEXT NOT NULL DEFAULT 'pending',
+     admin_note TEXT,
+     created_at INTEGER NOT NULL DEFAULT 0,
+     reviewed_at INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS payments (
+     reference TEXT PRIMARY KEY,
+     user_id INTEGER NOT NULL,
+     amount REAL NOT NULL DEFAULT 0,
+     kind TEXT NOT NULL DEFAULT 'topup',
+     status TEXT NOT NULL DEFAULT 'pending',
+     created_at INTEGER NOT NULL DEFAULT 0,
+     credited_at INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE TABLE IF NOT EXISTS settings (
+     key TEXT PRIMARY KEY,
+     value TEXT NOT NULL DEFAULT ''
+   )`,
   `CREATE INDEX IF NOT EXISTS idx_submissions_task ON task_submissions(task_id, user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_referrals_inviter ON referrals(inviter_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_wallet_user ON wallet_tx(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_items_status ON store_items(status)`,
 ];
 
-// Tables left over from removed systems.
-const DROP: string[] = [
-  "DROP TABLE IF EXISTS products",
-  "DROP TABLE IF EXISTS purchases",
-  "DROP TABLE IF EXISTS payments",
+// Columns added after the first release: add them to an existing table.
+const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
+  ["tasks", "description", "TEXT NOT NULL DEFAULT ''"],
+  ["tasks", "proof_instructions", "TEXT NOT NULL DEFAULT ''"],
+  ["tasks", "slots_total", "INTEGER NOT NULL DEFAULT 1"],
+  ["tasks", "slots_filled", "INTEGER NOT NULL DEFAULT 0"],
+  ["tasks", "review_status", "TEXT NOT NULL DEFAULT 'approved'"],
+  ["tasks", "review_note", "TEXT"],
+  ["tasks", "creator_id", "INTEGER NOT NULL DEFAULT 0"],
+  ["tasks", "creator_username", "TEXT"],
+  ["tasks", "fee_amount", "REAL NOT NULL DEFAULT 0"],
 ];
+
+async function ensureColumn(table: string, column: string, ddl: string): Promise<void> {
+  const info = await db().execute(`PRAGMA table_info(${table})`);
+  const exists = info.rows.some((row) => String((row as Record<string, unknown>).name) === column);
+  if (!exists) await db().execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
 
 export async function migrate(): Promise<void> {
-  for (const sql of DROP) await db().execute(sql).catch(() => undefined);
   for (const sql of SCHEMA) await db().execute(sql);
+  for (const [table, column, ddl] of ADDED_COLUMNS) await ensureColumn(table, column, ddl);
 }
 
 /** First row as a plain object, or undefined. */

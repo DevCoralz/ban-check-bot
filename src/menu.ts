@@ -246,7 +246,9 @@ export function tasksListHtml(tasks: Task[], payout?: Payout): string {
   } else {
     shown.forEach((task, index) => {
       lines.push(`${index + 1}. <b>${escapeHtml(short(task.title, 50))}</b>`);
-      lines.push(`   ${t("Reward")}: <b>${escapeHtml(formatReward(task.rewardAmount, task.rewardCurrency))}</b>`);
+      lines.push(
+        `   ${t("Reward")}: <b>${escapeHtml(formatReward(task.rewardAmount, task.rewardCurrency))}</b> · ${task.slotsFilled}/${task.slotsTotal} ${t("slots")}`,
+      );
     });
     if (tasks.length > shown.length) {
       lines.push(t("And more in the Mini App."));
@@ -292,12 +294,15 @@ export function taskCardHtml(task: Task, status?: SubmissionStatus): string {
           : "";
   const inner = [
     `<b>${escapeHtml(task.title)}</b>`,
+    task.description ? escapeHtml(task.description) : "",
     "",
     `${t("Reward")}: <b>${escapeHtml(formatReward(task.rewardAmount, task.rewardCurrency))}</b>`,
+    `${t("Slots")}: <b>${task.slotsFilled}/${task.slotsTotal}</b>`,
     statusLine,
     "",
     `<b>${t("Instructions")}</b>`,
     escapeHtml(task.instructions),
+    task.proof ? `\n<b>${t("Required proof")}</b>\n${escapeHtml(task.proof)}` : "",
     "",
     `<i>${t("Do the task, take a screenshot, then tap Submit.")}</i>`,
   ]
@@ -490,11 +495,12 @@ export function taskAcceptedUserHtml(taskTitle: string, rewardLabel: string, pay
     "",
     `✅ ${t("The admin accepted your task.")}`,
     `${t("Reward")}: <b>${escapeHtml(rewardLabel)}</b>`,
+    `${t("Added to your wallet balance.")}`,
     "",
     `<b>${t("Payout details")}</b>`,
     escapeHtml(short(payout || t("not set"), 140)),
     "",
-    `<i>${t("Your payment will be sent to these details.")}</i>`,
+    `<i>${t("Withdraw from the Mini App on Friday or Monday, inside the payout limits.")}</i>`,
   ].join("\n");
   return [`🎉 <b>${t("Task accepted")}</b>`, "", quote(box(inner))].join("\n");
 }
@@ -526,30 +532,48 @@ export function taskRejectedReasonHtml(taskTitle: string, reason: string): strin
 // Admin: add task step by step
 // ---------------------------------------------------------------------------
 
-export function adminHtml(pending: number, taskCount: number): string {
+export interface AdminCounts {
+  pendingSubs: number;
+  pendingTasks: number;
+  pendingItems: number;
+  pendingWithdrawals: number;
+  taskCount: number;
+}
+
+export function adminHtml(counts: AdminCounts): string {
   const inner = [
     `<b>${t("Admin panel")}</b>`,
     "",
-    `${t("Tasks")}: <b>${taskCount}</b>`,
-    `${t("Pending reviews")}: <b>${pending}</b>`,
+    `${t("Tasks")}: <b>${counts.taskCount}</b>`,
+    `${t("Pending reviews")}: <b>${counts.pendingSubs}</b>`,
+    `${t("User tasks waiting")}: <b>${counts.pendingTasks}</b>`,
+    `${t("Store items waiting")}: <b>${counts.pendingItems}</b>`,
+    `${t("Withdrawals waiting")}: <b>${counts.pendingWithdrawals}</b>`,
     "",
     `<b>${t("Add a task step by step")}</b>`,
     t("1. Task name"),
-    t("2. Task instructions, with an optional photo"),
-    t("3. Task link (shown as a DO TASK button)"),
-    t("4. Reward for the task"),
-    t("5. Check the summary and publish"),
+    t("2. Task description"),
+    t("3. Example screenshot"),
+    t("4. Task instructions"),
+    t("5. Slots"),
+    t("6. Required submission proof"),
+    t("7. Reward for the task"),
+    t("8. Task link (optional)"),
     "",
     `<i>${t("When a user submits a screenshot, the bot sends it here for you to accept or reject.")}</i>`,
   ].join("\n");
   return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
 
-export function adminKeyboard(pending: number): InlineKeyboard {
+export function adminKeyboard(counts: AdminCounts): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   button(keyboard, `➕ ${t("Add task")}`, "adm:add", "success").row();
   button(keyboard, `📋 ${t("Tasks")}`, "adm:list", "primary").row();
-  button(keyboard, `🛡 ${t("Pending reviews")} (${pending})`, "adm:pending", "danger").row();
+  button(keyboard, `🛡 ${t("Pending reviews")} (${counts.pendingSubs})`, "adm:pending", "danger").row();
+  button(keyboard, `📝 ${t("User tasks")} (${counts.pendingTasks})`, "adm:utasks", "primary").row();
+  button(keyboard, `🛒 ${t("Store items")} (${counts.pendingItems})`, "adm:items", "success").row();
+  button(keyboard, `💸 ${t("Withdrawals")} (${counts.pendingWithdrawals})`, "adm:withdrawals", "danger").row();
+  button(keyboard, `⚙️ ${t("Payout settings")}`, "adm:settings", "primary").row();
   button(keyboard, `🏠 ${t("Menu")}`, "menu", "primary");
   return keyboard;
 }
@@ -569,7 +593,7 @@ export function adminSkipKeyboard(): InlineKeyboard {
 
 export function adminTitlePromptHtml(): string {
   const inner = [
-    `<b>${t("Step")} 1/5 — ${t("Task name")}</b>`,
+    `<b>${t("Step")} 1/8 — ${t("Task name")}</b>`,
     "",
     t("Send the name of the task."),
     `<code>? Follow @srankempire on Telegram</code>`,
@@ -579,45 +603,69 @@ export function adminTitlePromptHtml(): string {
   return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
 
-export function adminInstructionsPromptHtml(title: string): string {
+export function adminDescriptionPromptHtml(title: string): string {
   const inner = [
     `<b>${t("Task name")}</b>: ${escapeHtml(title)}`,
     "",
-    `<b>${t("Step")} 2/5 — ${t("Task instructions")}</b>`,
-    t("Send the full instructions for the user. Explain what to do and what to send as proof."),
+    `<b>${t("Step")} 2/8 — ${t("Task description")}</b>`,
+    t("Tell the user in one or two lines what this task is about."),
+    `<code>? Join our Telegram channel and stay in it.</code>`,
     "",
-    `<code>? Follow our channel, then send a screenshot of the channel page.</code>`,
-    "",
-    `<i>${t("Up to 500 letters and 20 lines. Emoji are fine.")}</i>`,
+    `<i>${t("Up to 300 letters.")}</i>`,
   ].join("\n");
   return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
 
 export function adminImagePromptHtml(): string {
   const inner = [
-    `<b>${t("Step")} 3/5 — ${t("Task photo")}</b>`,
-    t("Send a photo to show with the task. It is optional."),
-    t("It can be a logo, a sample, or a picture that helps the user."),
+    `<b>${t("Step")} 3/8 — ${t("Example screenshot")}</b>`,
+    t("Send a photo that shows the user an example of the finished task."),
+    t("This helps the user know what to do and what proof to send."),
     "",
-    `<i>${t("Send one photo, or tap Skip.")}</i>`,
+    `<i>${t("Send one photo or image file. Tap Skip if you have no example.")}</i>`,
   ].join("\n");
   return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
 
-export function adminLinkPromptHtml(): string {
+export function adminInstructionsPromptHtml(): string {
   const inner = [
-    `<b>${t("Step")} 4/5 — ${t("Task link")}</b>`,
-    t("Send the link the user must open to do the task."),
-    `<code>? https://t.me/srankempire</code>`,
+    `<b>${t("Step")} 4/8 — ${t("Task instructions")}</b>`,
+    t("Send the full instructions for the user. Explain each step in simple words."),
     "",
-    `<i>${t("The link shows as a DO TASK button under the task. Send Skip if the task needs no link.")}</i>`,
+    `<code>? Open the channel link, tap Join, then stay in the channel.</code>`,
+    "",
+    `<i>${t("Up to 500 letters and 20 lines. Emoji are fine.")}</i>`,
+  ].join("\n");
+  return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function adminSlotsPromptHtml(): string {
+  const inner = [
+    `<b>${t("Step")} 5/8 — ${t("Slots")}</b>`,
+    t("How many users can complete this task?"),
+    t("Each user who completes it uses one slot."),
+    `<code>? 100</code>`,
+    "",
+    `<i>${t("Send a whole number from 1 to 100000.")}</i>`,
+  ].join("\n");
+  return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
+}
+
+export function adminProofPromptHtml(): string {
+  const inner = [
+    `<b>${t("Step")} 6/8 — ${t("Required submission proof")}</b>`,
+    t("Tell the user exactly what to send as proof and where to take the screenshot."),
+    `<code>? Screenshot the channel page with the Join button showing Joined.</code>`,
+    `<code>? Screenshot your profile page and show your balance.</code>`,
+    "",
+    `<i>${t("Up to 300 letters.")}</i>`,
   ].join("\n");
   return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
 
 export function adminRewardPromptHtml(): string {
   const inner = [
-    `<b>${t("Step")} 5/5 — ${t("Reward")}</b>`,
+    `<b>${t("Step")} 7/8 — ${t("Reward")}</b>`,
     t("Send the pay for one accepted task."),
     `<code>? 500 NGN</code>`,
     `<code>? 2 USD</code>`,
@@ -627,11 +675,25 @@ export function adminRewardPromptHtml(): string {
   return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
 
+export function adminLinkPromptHtml(): string {
+  const inner = [
+    `<b>${t("Step")} 8/8 — ${t("Task link")}</b>`,
+    t("Send the link the user must open to do the task. It is optional."),
+    `<code>? https://t.me/srankempire</code>`,
+    "",
+    `<i>${t("The link shows as a DO TASK button under the task. Send Skip if the task needs no link.")}</i>`,
+  ].join("\n");
+  return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
+}
+
 export interface TaskDraftView {
   title: string;
+  description: string;
   instructions: string;
+  proof: string;
   imageFileId?: string;
   link?: string;
+  slotsTotal: number;
   rewardLabel: string;
 }
 
@@ -640,12 +702,17 @@ export function adminConfirmHtml(draft: TaskDraftView): string {
     `<b>${t("Check the task before publishing")}</b>`,
     "",
     `<b>${t("Name")}</b>: ${escapeHtml(draft.title)}`,
+    `<b>${t("Description")}</b>: ${escapeHtml(short(draft.description, 160))}`,
     `<b>${t("Reward")}</b>: ${escapeHtml(draft.rewardLabel)}`,
+    `<b>${t("Slots")}</b>: ${draft.slotsTotal}`,
     `<b>${t("Photo")}</b>: ${draft.imageFileId ? `✅ ${t("attached")}` : `✖ ${t("none")}`}`,
     `<b>${t("Link")}</b>: ${draft.link ? escapeHtml(short(draft.link, 100)) : `✖ ${t("none")}`}`,
     "",
     `<b>${t("Instructions")}</b>`,
     escapeHtml(draft.instructions),
+    "",
+    `<b>${t("Required proof")}</b>`,
+    escapeHtml(draft.proof),
   ].join("\n");
   return [`🛠 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
@@ -677,8 +744,16 @@ export function adminDoneKeyboard(): InlineKeyboard {
 
 export function adminTasksHtml(tasks: Task[]): string {
   const lines = tasks.slice(0, 20).map((task, index) => {
-    const state = task.active ? `🟢 ${t("open")}` : `🔴 ${t("paused")}`;
-    return `${index + 1}. #${task.id} <b>${escapeHtml(short(task.title, 45))}</b>\n   ${escapeHtml(formatReward(task.rewardAmount, task.rewardCurrency))} · ${state}`;
+    const state =
+      task.reviewStatus === "pending"
+        ? `⏳ ${t("waiting review")}`
+        : task.reviewStatus === "rejected"
+          ? `❌ ${t("rejected")}`
+          : task.active
+            ? `🟢 ${t("open")}`
+            : `🔴 ${t("paused")}`;
+    const owner = task.creatorId > 0 ? ` · ${t("by")} ${escapeHtml(short(task.creatorUsername ?? String(task.creatorId), 24))}` : "";
+    return `${index + 1}. #${task.id} <b>${escapeHtml(short(task.title, 45))}</b>\n   ${escapeHtml(formatReward(task.rewardAmount, task.rewardCurrency))} · ${task.slotsFilled}/${task.slotsTotal} ${t("slots")} · ${state}${owner}`;
   });
   if (lines.length === 0) lines.push(t("No task yet. Tap Add task to make one."));
   const inner = [
@@ -686,7 +761,7 @@ export function adminTasksHtml(tasks: Task[]): string {
     "",
     ...lines,
     "",
-    `<i>${t("Pause a task to hide it from users. Delete removes a task with no submissions.")}</i>`,
+    `<i>${t("Pause a task to hide it from users. End returns unused slots to the creator. Delete removes a task with no submissions.")}</i>`,
   ].join("\n");
   return [`📋 <b>${t("Admin")}</b>`, "", quote(box(inner))].join("\n");
 }
@@ -694,12 +769,20 @@ export function adminTasksHtml(tasks: Task[]): string {
 export function adminTasksKeyboard(tasks: Task[]): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   tasks.slice(0, 20).forEach((task) => {
+    if (task.reviewStatus === "pending") {
+      button(keyboard, `⏳ ${t("Review")} #${task.id}`, `adm:utview:${task.id}`, "primary").row();
+      return;
+    }
     if (task.active) {
       button(keyboard, `⏸ ${t("Pause")} #${task.id}`, `adm:toggle:${task.id}`, "primary");
     } else {
       button(keyboard, `▶️ ${t("Open")} #${task.id}`, `adm:toggle:${task.id}`, "success");
     }
-    button(keyboard, `🗑 ${t("Delete")} #${task.id}`, `adm:del:${task.id}`, "danger").row();
+    button(keyboard, `🗑 ${t("Delete")} #${task.id}`, `adm:del:${task.id}`, "danger");
+    if (task.creatorId > 0 && task.reviewStatus === "approved" && task.active) {
+      button(keyboard, `⏹ ${t("End")} #${task.id}`, `adm:end:${task.id}`, "danger");
+    }
+    keyboard.row();
   });
   button(keyboard, `➕ ${t("Add task")}`, "adm:add", "success").row();
   button(keyboard, `⬅️ ${t("Admin")}`, "adm:home", "primary");

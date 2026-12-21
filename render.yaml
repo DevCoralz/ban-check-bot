@@ -32,6 +32,18 @@ services:
       # Optional image key: the free picture service allows one per 45 seconds.
       - key: POLLINATIONS_API_KEY
         sync: false
+      # Paystack top-up. Webhook URL on Paystack: https://<your service>.onrender.com/paystack/webhook
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      # AdsGram rewarded ads for the Mini App (users earn AD_REWARD_NGN per ad).
+      - key: ADSGRAM_BLOCK_ID
+        sync: false
+      - key: AD_REWARD_NGN
+        value: "5"
+      - key: AD_DAILY_LIMIT
+        value: "10"
+      - key: USD_NGN_RATE
+        value: "1600"
       # Users database. Without these the user list lives in the container and
       # resets on every deploy. Turso gives a free SQLite database.
       - key: TURSO_DATABASE_URL
